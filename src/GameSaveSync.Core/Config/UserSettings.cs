@@ -15,8 +15,23 @@ public sealed class TrackedGame
     public List<string> Exclude { get; set; } = new();
 }
 
+/// <summary>Último estado sincronizado de um jogo nesta máquina (base para detetar o que mudou).</summary>
+public sealed class SyncBase
+{
+    public string SnapshotId { get; set; } = "";
+    public string ContentHash { get; set; } = "";
+    public DateTime SyncedUtc { get; set; }
+}
+
 public sealed class UserSettings
 {
+    /// <summary>Identificador desta instalação (gerado uma vez).</summary>
+    public string MachineId { get; set; } = "";
+    /// <summary>ID da aplicação registada no portal Azure (Microsoft Entra) para o login OneDrive.</summary>
+    public string? CloudClientId { get; set; }
+    /// <summary>Nome do jogo -> último estado sincronizado nesta máquina.</summary>
+    public Dictionary<string, SyncBase> SyncBases { get; set; } = new();
+
     /// <summary>Pasta onde ficam os snapshots. Vazio = pasta por defeito dentro dos dados da app.</summary>
     public string? BackupRoot { get; set; }
     public List<string> ExtraGameFolders { get; set; } = new();
@@ -55,6 +70,8 @@ public sealed class SettingsStore
         // Garante comparação sem distinção de maiúsculas/minúsculas.
         s.ManualMappings = new Dictionary<string, string>(s.ManualMappings, StringComparer.OrdinalIgnoreCase);
         s.TrackedGames = new Dictionary<string, TrackedGame>(s.TrackedGames, StringComparer.OrdinalIgnoreCase);
+        s.SyncBases = new Dictionary<string, SyncBase>(s.SyncBases, StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrEmpty(s.MachineId)) s.MachineId = Guid.NewGuid().ToString("N");
         return s;
     }
 

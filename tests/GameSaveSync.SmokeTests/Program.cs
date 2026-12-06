@@ -285,6 +285,9 @@ try
     var lib = scanner.Scan();
     Check("jogo com saves reconhecido pela pasta", lib.WithSaves.Any(x => x.Name == "Test Game"));
     Check("pasta desconhecida listada como não reconhecida", lib.Unmatched.Any(x => x.Name == "Programa Desconhecido"));
+
+    // ───────────── Cloud ─────────────
+    await GameSaveSync.SmokeTests.CloudTests.RunAsync(Check, root);
 }
 finally
 {

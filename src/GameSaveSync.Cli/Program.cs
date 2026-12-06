@@ -6,7 +6,7 @@ namespace GameSaveSync.Cli;
 internal sealed class Args
 {
     private static readonly HashSet<string> Flags = new(StringComparer.OrdinalIgnoreCase)
-        { "all", "deep", "force", "no-safety", "yes", "help" };
+        { "all", "deep", "force", "no-safety", "yes", "help", "keep-local", "keep-cloud", "device-code" };
 
     public string Command { get; }
     public List<string> Positional { get; } = new();
@@ -72,6 +72,8 @@ internal static class Program
                 "list" => app.List(args),
                 "restore" => await app.RestoreAsync(args),
                 "config" => app.Config(args),
+                "cloud" => await app.CloudAsync(args),
+                "sync" => await app.SyncAsync(args),
                 _ => Ui.UnknownCommand(args.Command),
             };
         }

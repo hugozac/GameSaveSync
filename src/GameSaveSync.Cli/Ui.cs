@@ -84,7 +84,7 @@ internal static class Ui
     public static void PrintHelp()
     {
         Line("GameSaveSync (gss) — backup e restauro de saves de jogos", ConsoleColor.Cyan);
-        Line("Aplicação criada com ajuda de IA. Fase 1: núcleo local (sem cloud ainda).");
+        Line("Aplicação criada com ajuda de IA. Fase 2: backups locais + sincronização com o OneDrive.");
         Line();
         Line("Primeiros passos:");
         Line("  gss setup                      Assistente: analisa o PC e deixa-te escolher que jogos guardar");
@@ -104,6 +104,13 @@ internal static class Ui
         Line("  list [texto]                   Lista jogos com backup ou os snapshots de um jogo");
         Line("  restore <texto> [--snapshot <id>] [--no-safety] [--yes]");
         Line("                                 Restaura o último (ou um) snapshot; por defeito guarda antes os saves atuais");
+        Line("  cloud login [--device-code]    Inicia sessão na conta Microsoft (OneDrive). --device-code mostra um");
+        Line("                                 código para escreveres noutro dispositivo (ideal para a ROG Ally)");
+        Line("  cloud status | logout          Estado da sessão / terminar sessão");
+        Line("  sync [texto] [--keep-local|--keep-cloud]");
+        Line("                                 Sincroniza com a cloud: envia saves novos, traz os da outra máquina");
+        Line("                                 e deteta conflitos (nunca sobrescreve sem avisar)");
+        Line("  config cloud-client-id <id>    Define o ID da aplicação registada na Microsoft (ver README)");
         Line("  config show                    Mostra a configuração");
         Line("  config backup-root <pasta>     Define a pasta dos backups");
         Line("  config add-folder <pasta>      Adiciona uma pasta de jogos a analisar");

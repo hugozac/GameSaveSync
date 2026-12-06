@@ -1,4 +1,7 @@
+using System.Diagnostics;
+using System.Net;
 using GameSaveSync.Core.Backup;
+using GameSaveSync.Core.Cloud;
 using GameSaveSync.Core.Config;
 using GameSaveSync.Core.Library;
 using GameSaveSync.Core.Manifest;
@@ -250,6 +253,7 @@ internal sealed class CliApp
 
         Ui.Line();
         Ui.Dim($"Backups em: {_settings.EffectiveBackupRoot(_paths)}");
+        Ui.Dim("Para sincronizar com outra máquina: gss config cloud-client-id <id>, gss cloud login e gss sync.");
         return 0;
     }
 
@@ -509,6 +513,237 @@ internal sealed class CliApp
         return result.Skipped > 0 && result.FilesRestored == 0 ? 1 : 0;
     }
 
+
+    // ───────────────────────── Cloud (OneDrive) ─────────────────────────
+
+    private (OneDriveSession Session, OneDriveStore Store)? CreateCloud(bool requireLogin)
+    {
+        if (string.IsNullOrWhiteSpace(_settings.CloudClientId))
+        {
+            Ui.Error("Falta o ID da aplicação Microsoft. Corre: gss config cloud-client-id <id>  (ver README, secção Cloud)");
+            return null;
+        }
+
+        var auth = new MicrosoftAuth(Http, _settings.CloudClientId!);
+        var session = new OneDriveSession(auth, TokenStore.ForDataDir(_paths.DataDir));
+        if (requireLogin && !session.IsLoggedIn)
+        {
+            Ui.Error("Ainda não iniciaste sessão. Corre: gss cloud login");
+            return null;
+        }
+        return (session, new OneDriveStore(Http, session));
+    }
+
+    private static void OpenBrowser(string url)
+    {
+        Ui.Dim("Se o browser não abrir, copia este endereço:");
+        Ui.Dim(url);
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+    }
+
+    public async Task<int> CloudAsync(Args args)
+    {
+        var sub = args.Positional.FirstOrDefault()?.ToLowerInvariant() ?? "status";
+
+        switch (sub)
+        {
+            case "login":
+            {
+                var cloud = CreateCloud(requireLogin: false);
+                if (cloud is null) return 1;
+                var (session, store) = cloud.Value;
+
+                try
+                {
+                    if (args.Has("device-code"))
+                        await session.LoginAsync(a => a.LoginDeviceCodeAsync(m => Ui.Line(m, ConsoleColor.Yellow)));
+                    else
+                    {
+                        Ui.Line("A abrir o browser para iniciares sessão na Microsoft…");
+                        await session.LoginAsync(a => a.LoginInteractiveAsync(OpenBrowser));
+                    }
+
+                    var folders = await store.ListFoldersAsync();
+                    Ui.Ok($"Sessão iniciada. {folders.Count} jogo(s) com backups na cloud.");
+                    Ui.Dim("Os backups ficam em OneDrive › Aplicações › (nome da app registada).");
+                    return 0;
+                }
+                catch (Exception ex) when (ex is CloudException or HttpListenerException or HttpRequestException)
+                {
+                    Ui.Error(ex.Message);
+                    if (ex is HttpListenerException)
+                        Ui.Line("Não consegui abrir a porta local para o login; tenta: gss cloud login --device-code");
+                    return 1;
+                }
+            }
+
+            case "logout":
+            {
+                var cloud = CreateCloud(requireLogin: false);
+                cloud?.Session.Logout();
+                if (cloud is null) TokenStore.ForDataDir(_paths.DataDir).Clear();
+                Ui.Ok("Sessão terminada neste PC (os backups na cloud ficam intactos).");
+                return 0;
+            }
+
+            case "status":
+            {
+                Ui.Line($"ID da aplicação:  {(string.IsNullOrWhiteSpace(_settings.CloudClientId) ? "(não definido)" : _settings.CloudClientId)}");
+                var cloud = CreateCloud(requireLogin: false);
+                if (cloud is null) return 0;
+                var (session, store) = cloud.Value;
+                Ui.Line($"Sessão:           {(session.IsLoggedIn ? "iniciada" : "não iniciada")}");
+                if (!session.IsLoggedIn) return 0;
+
+                try
+                {
+                    var folders = await store.ListFoldersAsync();
+                    Ui.Line($"Jogos na cloud:   {folders.Count}");
+                }
+                catch (Exception ex) when (ex is CloudException or HttpRequestException)
+                {
+                    Ui.Warn("Não consegui contactar o OneDrive: " + ex.Message);
+                }
+                return 0;
+            }
+
+            default:
+                return Ui.UnknownCommand("cloud " + sub);
+        }
+    }
+
+    public async Task<int> SyncAsync(Args args)
+    {
+        var cloudPair = CreateCloud(requireLogin: true);
+        if (cloudPair is null) return 1;
+        if (!await EnsureManifestAsync()) return 1;
+
+        var choice = args.Has("keep-local") ? ConflictChoice.KeepLocal
+                   : args.Has("keep-cloud") ? ConflictChoice.KeepCloud
+                   : ConflictChoice.Ask;
+        if (args.Has("keep-local") && args.Has("keep-cloud"))
+        {
+            Ui.Error("Escolhe só uma: --keep-local ou --keep-cloud.");
+            return 1;
+        }
+
+        var text = string.Join(' ', args.Positional);
+        var manager = new SaveManager(_paths, _settings, Environment.MachineName);
+        var sync = new CloudSyncService(cloudPair.Value.Store, manager, _settings);
+        var outcomes = new List<SyncOutcome>();
+
+        Ui.Title("A sincronizar com o OneDrive");
+
+        try
+        {
+            // 1. Jogos que já estão marcados nesta máquina.
+            foreach (var tracked in FindTracked(text).Where(t => t.Enabled).ToList())
+            {
+                var game = _db!.FindByName(tracked.Name);
+                if (game is null) { Ui.Warn($"'{tracked.Name}' já não existe no manifesto; ignorado."); continue; }
+
+                var ctx = new ResolveContext { InstallDir = tracked.InstallDir, StoreRoot = tracked.StoreRoot };
+                var outcome = await sync.SyncGameAsync(game, ctx, tracked, choice);
+                outcomes.Add(outcome);
+                PrintOutcome(outcome);
+                SaveSettings(); // guarda o estado de sincronização já, mesmo que o resto falhe
+            }
+
+            // 2. Jogos que a outra máquina já guardou e que esta ainda não conhece.
+            if (text.Length == 0)
+            {
+                var remote = await sync.DiscoverRemoteGamesAsync();
+                var fresh = remote.Where(r => !_settings.TrackedGames.ContainsKey(r.GameName)).ToList();
+
+                if (fresh.Count > 0)
+                {
+                    Ui.Line();
+                    Ui.Line($"{fresh.Count} jogo(s) com backups de outra máquina:", ConsoleColor.Cyan);
+
+                    LibraryScanResult? local = null;
+                    foreach (var r in fresh)
+                    {
+                        var game = _db!.FindByName(r.GameName);
+                        if (game is null)
+                        {
+                            Ui.Warn($"{r.GameName}: não existe no manifesto desta versão; ignorado.");
+                            continue;
+                        }
+
+                        // O jogo está instalado aqui? (precisamos da pasta para saves dentro da pasta do jogo)
+                        local ??= RunScan(args, deep: false);
+                        var installed = local.WithSaves.Concat(local.WithoutSaves)
+                            .FirstOrDefault(g => g.Name.Equals(r.GameName, StringComparison.OrdinalIgnoreCase))?.Installed;
+
+                        var needsInstallDir = r.Latest.Files.Any(f => f.Placeholder is "base" or "root");
+                        if (installed is null && needsInstallDir)
+                        {
+                            Ui.Warn($"{r.GameName}: há saves na cloud, mas o jogo não foi encontrado neste PC. " +
+                                    "Instala-o (ou usa --folder <pasta dos jogos>) e corre 'gss sync' de novo.");
+                            continue;
+                        }
+
+                        var tracked = new TrackedGame
+                        {
+                            Name = r.GameName,
+                            InstallDir = installed?.InstallDir,
+                            StoreRoot = installed?.StoreRoot,
+                        };
+                        var ctx = new ResolveContext { InstallDir = tracked.InstallDir, StoreRoot = tracked.StoreRoot };
+                        var outcome = await sync.SyncGameAsync(game, ctx, tracked, choice);
+
+                        // Só passa a marcar o jogo se os saves realmente ficaram aqui (ou já estavam iguais).
+                        if (outcome.Action is SyncAction.Restored or SyncAction.InSync or SyncAction.Uploaded)
+                            _settings.TrackedGames[r.GameName] = tracked;
+
+                        outcomes.Add(outcome);
+                        PrintOutcome(outcome);
+                        SaveSettings();
+                    }
+                }
+            }
+        }
+        catch (NotLoggedInException ex)
+        {
+            Ui.Error(ex.Message);
+            return 1;
+        }
+        catch (Exception ex) when (ex is CloudException or HttpRequestException)
+        {
+            Ui.Error("Falha de rede ou do OneDrive: " + ex.Message);
+            return 2;
+        }
+
+        Ui.Line();
+        var restored = outcomes.Count(o => o.Action == SyncAction.Restored);
+        var uploaded = outcomes.Count(o => o.Action == SyncAction.Uploaded);
+        var conflicts = outcomes.Count(o => o.Action == SyncAction.Conflict);
+        Ui.Dim($"{outcomes.Count} jogo(s): {uploaded} enviado(s), {restored} restaurado(s), " +
+               $"{outcomes.Count(o => o.Action == SyncAction.InSync)} já iguais, {conflicts} em conflito.");
+        return conflicts > 0 || outcomes.Any(o => o.Action == SyncAction.Failed) ? 1 : 0;
+    }
+
+    private static void PrintOutcome(SyncOutcome o)
+    {
+        switch (o.Action)
+        {
+            case SyncAction.Uploaded:
+                Ui.Line($"↑ {o.Game}: {o.Message}", ConsoleColor.Green); break;
+            case SyncAction.Restored:
+                Ui.Line($"↓ {o.Game}: {o.Message}", ConsoleColor.Green); break;
+            case SyncAction.InSync:
+            case SyncAction.NothingToSync:
+                Ui.Line($"= {o.Game}: {o.Message}", ConsoleColor.DarkGray); break;
+            case SyncAction.Conflict:
+                Ui.Warn($"{o.Game}: {o.Message}"); break;
+            case SyncAction.PendingInstall:
+                Ui.Warn($"{o.Game}: {o.Message}"); break;
+            default:
+                Ui.Error($"{o.Game}: {o.Message}"); break;
+        }
+    }
+
     // ───────────────────────── Configuração ─────────────────────────
 
     public int Config(Args args)
@@ -524,6 +759,7 @@ internal sealed class CliApp
                 Ui.Line($"Versões por jogo:  {_settings.MaxSnapshotsPerGame}");
                 Ui.Line($"Pastas extra:      {(_settings.ExtraGameFolders.Count == 0 ? "(nenhuma)" : string.Join("; ", _settings.ExtraGameFolders))}");
                 Ui.Line($"Jogos marcados:    {_settings.TrackedGames.Count}");
+                Ui.Line($"ID app Microsoft:  {(string.IsNullOrWhiteSpace(_settings.CloudClientId) ? "(não definido)" : _settings.CloudClientId)}");
                 foreach (var t in _settings.TrackedGames.Values.Where(t => t.Exclude.Count > 0))
                     Ui.Line($"  exclusões de {t.Name}: {string.Join(", ", t.Exclude)}");
                 return 0;
@@ -556,6 +792,14 @@ internal sealed class CliApp
                 Ui.Ok($"'{rest[1]}' será ignorado nos backups de {matches[0].Name}.");
                 return 0;
             }
+
+            case "cloud-client-id":
+                if (rest.Count != 1 || !Guid.TryParse(rest[0], out var clientGuid))
+                { Ui.Error("Indica o ID da aplicação (formato 00000000-0000-0000-0000-000000000000)."); return 1; }
+                _settings.CloudClientId = clientGuid.ToString();
+                SaveSettings();
+                Ui.Ok("ID da aplicação guardado. Agora corre: gss cloud login");
+                return 0;
 
             case "max-snapshots":
                 if (rest.Count != 1 || !int.TryParse(rest[0], out var n) || n < 1 || n > 500)

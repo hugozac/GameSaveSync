@@ -13,13 +13,15 @@ Gestor de **saves de jogos** para Windows, pensado para quem joga em mais do que
 
 | Fase | Estado | O quê |
 |------|--------|-------|
-| 1. Núcleo local | ✅ Em teste | Deteção de jogos, procura de saves, backup e restauro (linha de comandos `gss`) |
-| 2. Cloud | ⏳ Por fazer | Login com conta Microsoft (OneDrive) / Google e sincronização entre máquinas |
+| 1. Núcleo local | ✅ Validado | Deteção de jogos, procura de saves, backup e restauro (linha de comandos `gss`) |
+| 2. Cloud | ✅ Validado (OneDrive) | Login com conta Microsoft e sincronização entre máquinas (`gss cloud login`, `gss sync`). Google Drive vem a seguir |
 | 3. Interface | ⏳ Por fazer | Biblioteca com capas, assistente de primeira execução, ícone na bandeja |
 | 4. Polimento | ⏳ Por fazer | Monitor de processos (backup ao fechar o jogo), conflitos, instalador e atualizações |
 
-Ainda **não há sincronização na cloud nem interface gráfica**: nesta fase o projeto faz backups
-locais e permite validar a deteção de saves.
+Ainda **não há interface gráfica nem sincronização automática em segundo plano**: a sincronização corre
+quando executas `gss sync`. A fase 1 (backup/restauro local) foi validada entre um PC fixo e uma ROG Ally;
+a sincronização direta com o OneDrive (fase 2) também foi validada em Windows real, entre as mesmas duas
+máquinas: jogar, gravar, fechar o jogo, `gss sync` numa e na outra.
 
 ## O que já faz
 
@@ -66,6 +68,49 @@ dotnet publish src\GameSaveSync.Cli -c Release -r win-x64 --self-contained false
 Os dados (configuração, manifesto, backups) ficam em `%LOCALAPPDATA%\GameSaveSync`.
 Podes mudar a pasta dos backups com `gss config backup-root <pasta>`.
 
+
+## Cloud (OneDrive)
+
+A app fala diretamente com o OneDrive através do Microsoft Graph e **só tem acesso à sua própria pasta**
+(`OneDrive › Aplicações › <nome da app registada>`); não vê o resto dos teus ficheiros.
+
+### Configuração (uma vez)
+
+1. Em <https://entra.microsoft.com> › *Identidade* › *Registos de aplicações* › **Novo registo**:
+   - Nome: `GameSaveSync`
+   - Tipos de conta: *Contas em qualquer diretório organizacional e contas Microsoft pessoais*
+   - URI de redirecionamento: tipo **Cliente público (móvel e ambiente de trabalho)** com o valor `http://localhost`
+2. No registo criado: *Autenticação* › ativar **Permitir fluxos de clientes públicos** › Guardar.
+3. *Permissões de API* › Adicionar › Microsoft Graph › Delegadas › **Files.ReadWrite.AppFolder**.
+4. Copia o **ID da Aplicação (cliente)** e, em cada máquina:
+
+```powershell
+gss config cloud-client-id <o-id-copiado>
+gss cloud login                 # abre o browser
+gss cloud login --device-code   # alternativa: mostra um código para escreveres noutro dispositivo
+gss sync
+```
+
+O ID da aplicação não é um segredo (é um identificador público). O token de sessão fica guardado
+no teu utilizador do Windows, cifrado com DPAPI.
+
+### Como a sincronização decide
+
+Em cada jogo, a app compara o estado atual dos saves, o estado da última sincronização nesta máquina
+e a versão mais recente na cloud:
+
+| Aqui mudou | Cloud mudou | O que acontece |
+|:---:|:---:|---|
+| não | não | Nada (já está igual) |
+| sim | não | Envia os saves desta máquina |
+| não | sim | Restaura os da cloud (guardando antes uma cópia de segurança) |
+| sim | sim | **Conflito**: não mexe em nada; resolve com `gss sync --keep-local` ou `--keep-cloud` |
+
+Numa máquina nova, `gss sync` descobre os jogos que a outra máquina já guardou e restaura-os se o jogo
+estiver instalado (ou se os saves não dependerem da pasta de instalação).
+A cloud guarda só as últimas N versões por jogo (`gss config max-snapshots`).
+Os relógios das duas máquinas devem estar certos (a "versão mais recente" usa a data do backup).
+
 ## Estrutura
 
 ```
@@ -84,9 +129,11 @@ dotnet run --project tests/GameSaveSync.SmokeTests -c Release
 ```
 
 Cobrem normalização de nomes, matching, globs, importação do manifesto, backup, deteção de alterações,
-restauro entre "duas máquinas" e proteção contra caminhos maliciosos.
-A deteção via registo do Windows e o backup de chaves de registo **ainda não foram validados em
-Windows real**: reporta qualquer problema nas issues.
+restauro entre "duas máquinas", proteção contra caminhos maliciosos, a lógica de sincronização
+(envio, restauro, conflitos, retenção) com uma cloud simulada, e os pedidos ao OneDrive/login com HTTP simulado.
+Validado em Windows real com um jogo fora da Steam (repack): backup no PC fixo e restauro numa ROG Ally,
+com o progresso intacto. O backup de chaves de registo **ainda não foi validado em Windows real**:
+reporta qualquer problema nas issues.
 
 ## Limitações conhecidas
 
@@ -94,6 +141,7 @@ Windows real**: reporta qualquer problema nas issues.
 - Jogos que não estão no manifesto não são reconhecidos automaticamente (usa `gss map` para os ligar
   a uma entrada existente).
 - Registo: só `HKEY_CURRENT_USER` por agora.
+- Cada backup é enviado/descarregado inteiro (sem sincronização por diferenças); para saves normais é irrelevante.
 - Não apaga ficheiros ao restaurar (só escreve os que estão no backup).
 
 ## Créditos e licenças

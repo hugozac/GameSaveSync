@@ -50,7 +50,8 @@ public sealed class BackupService
 
         var created = DateTime.UtcNow;
         var id = Guid.NewGuid().ToString("N")[..6];
-        var baseName = $"{created:yyyyMMdd-HHmmss}_{id}";
+        // Milissegundos no nome: a ordem alfabética tem de ser a ordem cronológica (a cloud usa-a para decidir o que manter).
+        var baseName = $"{created:yyyyMMdd-HHmmssfff}_{id}";
         var zipPath = Path.Combine(dir, baseName + ".zip");
         var tmp = zipPath + ".tmp";
 
@@ -180,6 +181,41 @@ public sealed class BackupService
             TryDelete(tmp);
             return new BackupResult { Status = BackupStatus.Failed, Error = ex.Message, Warnings = warnings };
         }
+    }
+
+    /// <summary>
+    /// Calcula o hash do conteúdo atual dos saves (o mesmo que ficaria num snapshot), sem escrever nada.
+    /// Devolve null se não houver nada para guardar.
+    /// </summary>
+    public string? ComputeContentHash(SaveScanResult scan)
+    {
+        var lines = new List<string>();
+
+        foreach (var f in scan.Files)
+        {
+            try
+            {
+                using var src = new FileStream(f.FullPath, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete, 81920, FileOptions.SequentialScan);
+                var hash = Convert.ToHexString(SHA256.HashData(src));
+                lines.Add($"f|{f.Placeholder}|{f.RelativePath}|{hash}");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Ficheiro bloqueado: tal como no backup, é ignorado.
+            }
+        }
+
+        foreach (var key in scan.RegistryKeys)
+        {
+            var json = RegistrySnapshot.DumpToJson(key);
+            if (json is not null)
+                lines.Add($"r|{key}|{Convert.ToHexString(SHA256.HashData(json))}");
+        }
+
+        if (lines.Count == 0) return null;
+        lines.Sort(StringComparer.Ordinal);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', lines))));
     }
 
     private void Prune(string gameName)
