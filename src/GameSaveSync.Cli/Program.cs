@@ -74,6 +74,8 @@ internal static class Program
                 "config" => app.Config(args),
                 "cloud" => await app.CloudAsync(args),
                 "sync" => await app.SyncAsync(args),
+                "watch" => await app.WatchAsync(),
+                "agent" => app.Agent(args),
                 _ => Ui.UnknownCommand(args.Command),
             };
         }

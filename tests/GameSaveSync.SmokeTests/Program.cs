@@ -288,6 +288,7 @@ try
 
     // ───────────── Cloud ─────────────
     await GameSaveSync.SmokeTests.CloudTests.RunAsync(Check, root);
+    await GameSaveSync.SmokeTests.AutoSyncTests.RunAsync(Check, root);
 }
 finally
 {

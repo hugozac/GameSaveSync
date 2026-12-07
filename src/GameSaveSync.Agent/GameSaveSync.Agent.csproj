@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- WinExe: no Windows corre sem janela de consola (arranca escondido com o Windows). -->
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>GameSaveSync.Agent</RootNamespace>
+    <AssemblyName>gss-agent</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\GameSaveSync.Core\GameSaveSync.Core.csproj" />
+  </ItemGroup>
+</Project>

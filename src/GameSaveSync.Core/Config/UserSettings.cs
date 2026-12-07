@@ -21,6 +21,11 @@ public sealed class SyncBase
     public string SnapshotId { get; set; } = "";
     public string ContentHash { get; set; } = "";
     public DateTime SyncedUtc { get; set; }
+    /// <summary>
+    /// Assinatura barata (nomes, tamanhos e datas) dos ficheiros nesse momento. Se não mudou, sabemos que os saves
+    /// são iguais sem ter de os ler e calcular hashes outra vez (importante para verificações frequentes).
+    /// </summary>
+    public string? LocalSignature { get; set; }
 }
 
 public sealed class UserSettings
@@ -73,6 +78,18 @@ public sealed class SettingsStore
         s.SyncBases = new Dictionary<string, SyncBase>(s.SyncBases, StringComparer.OrdinalIgnoreCase);
         if (string.IsNullOrEmpty(s.MachineId)) s.MachineId = Guid.NewGuid().ToString("N");
         return s;
+    }
+
+    /// <summary>
+    /// Lê a configuração mais recente do disco, aplica a alteração e grava. Usado pelo agente em segundo plano,
+    /// para não pisar alterações feitas entretanto pela linha de comandos.
+    /// </summary>
+    public UserSettings Update(Action<UserSettings> change)
+    {
+        var fresh = Load();
+        change(fresh);
+        Save(fresh);
+        return fresh;
     }
 
     public void Save(UserSettings settings)

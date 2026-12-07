@@ -54,7 +54,7 @@ internal sealed class FakeHandler : HttpMessageHandler
 
 internal static class CloudTests
 {
-    private sealed class Machine
+    internal sealed class Machine
     {
         public required string Name { get; init; }
         public required KnownFolders Folders { get; init; }
@@ -77,7 +77,7 @@ internal static class CloudTests
         public string ReadSave() => File.ReadAllText(SaveFile);
     }
 
-    private static KnownFolders FoldersFor(string root, string machine)
+    internal static KnownFolders FoldersFor(string root, string machine)
     {
         var home = Path.Combine(root, machine, "home");
         return new KnownFolders
@@ -94,7 +94,7 @@ internal static class CloudTests
         };
     }
 
-    private static Machine NewMachine(string root, string name, ICloudStore cloud, int keep = 10, string? installDir = null)
+    internal static Machine NewMachine(string root, string name, ICloudStore cloud, int keep = 10, string? installDir = null)
     {
         var settings = new UserSettings
         {

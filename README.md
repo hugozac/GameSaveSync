@@ -14,12 +14,12 @@ Gestor de **saves de jogos** para Windows, pensado para quem joga em mais do que
 | Fase | Estado | O quê |
 |------|--------|-------|
 | 1. Núcleo local | ✅ Validado | Deteção de jogos, procura de saves, backup e restauro (linha de comandos `gss`) |
-| 2. Cloud | ✅ Validado (OneDrive) | Login com conta Microsoft e sincronização entre máquinas (`gss cloud login`, `gss sync`). Google Drive vem a seguir |
-| 3. Interface | ⏳ Por fazer | Biblioteca com capas, assistente de primeira execução, ícone na bandeja |
-| 4. Polimento | ⏳ Por fazer | Monitor de processos (backup ao fechar o jogo), conflitos, instalador e atualizações |
+| 2. Cloud | ✅ Validado (OneDrive) | Login com conta Microsoft e sincronização entre máquinas (`gss cloud login`, `gss sync`) |
+| 3. Sincronização automática | 🚧 Em teste | Agente em segundo plano (`gss-agent`): deteta quando abres/fechas jogos e sincroniza sozinho |
+| 4. Interface | ⏳ Por fazer | Biblioteca com capas, estado dos jogos, ícone na bandeja e notificações |
+| 5. Polimento | ⏳ Por fazer | Google Drive, instalador com atualizações automáticas, mais jogos reconhecidos |
 
-Ainda **não há interface gráfica nem sincronização automática em segundo plano**: a sincronização corre
-quando executas `gss sync`. A fase 1 (backup/restauro local) foi validada entre um PC fixo e uma ROG Ally;
+Ainda **não há interface gráfica**; tudo se faz na linha de comandos (`gss`) ou pelo agente em segundo plano. A fase 1 (backup/restauro local) foi validada entre um PC fixo e uma ROG Ally;
 a sincronização direta com o OneDrive (fase 2) também foi validada em Windows real, entre as mesmas duas
 máquinas: jogar, gravar, fechar o jogo, `gss sync` numa e na outra.
 
@@ -59,11 +59,15 @@ cd src\GameSaveSync.Cli\bin\Release\net8.0
 .\gss.exe help                       # todos os comandos
 ```
 
-Executável único (sem precisares do SDK nas outras máquinas, só do runtime .NET 8):
+Executáveis para usar no dia a dia (junta o `gss.exe` e o `gss-agent.exe` **na mesma pasta**):
 
 ```powershell
-dotnet publish src\GameSaveSync.Cli -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish
+dotnet publish src\GameSaveSync.Cli   -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish
+dotnet publish src\GameSaveSync.Agent -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish
 ```
+
+Sem o runtime .NET 8 instalado (por exemplo na Ally), troca `--self-contained false` por `--self-contained true`
+(os ficheiros ficam maiores, ~70 MB cada).
 
 Os dados (configuração, manifesto, backups) ficam em `%LOCALAPPDATA%\GameSaveSync`.
 Podes mudar a pasta dos backups com `gss config backup-root <pasta>`.
@@ -111,11 +115,43 @@ estiver instalado (ou se os saves não dependerem da pasta de instalação).
 A cloud guarda só as últimas N versões por jogo (`gss config max-snapshots`).
 Os relógios das duas máquinas devem estar certos (a "versão mais recente" usa a data do backup).
 
+## Sincronização automática (agente)
+
+O `gss-agent.exe` corre em segundo plano, **sem janela**, e trata de sincronizar por ti:
+
+```powershell
+gss agent install     # arranca com o Windows e inicia já
+gss agent status      # estado: jogos abertos, última atividade, avisos
+gss agent log         # últimas linhas do registo
+gss agent stop        # (ou start / uninstall)
+gss watch             # o mesmo agente, mas nesta janela (para experimentar)
+```
+
+O que faz, por esta ordem de prioridade:
+
+- **Nunca mexe num jogo que está aberto.** Deteta o jogo pelos processos cujo executável está dentro da sua pasta
+  de instalação (por isso o jogo tem de estar marcado com a pasta de instalação conhecida: `gss setup` / `gss track`).
+- **Quando fechas um jogo**, espera uns segundos (para acabar de gravar) e envia os saves novos.
+- **Ao iniciar sessão no Windows, ao acordar da suspensão e de 5 em 5 minutos**, sincroniza os jogos que não estão
+  abertos. Assim os saves da outra máquina já cá estão antes de abrires o jogo.
+- Se a rede falhar, tenta de novo com pausas cada vez maiores (20 s, 40 s, … até 5 min).
+- Em caso de **conflito** não sobrescreve nada: fica registado (`gss agent status`) e resolves com
+  `gss sync --keep-local` ou `--keep-cloud`.
+- Só sincroniza jogos já marcados nesta máquina. Jogos novos vindos da outra máquina continuam a precisar de um
+  `gss sync` manual uma vez (para escolheres tu o que trazer).
+
+Limite conhecido: se acabaste de fechar um jogo na outra máquina há menos de uns minutos e abres já este, o save
+mais recente ainda pode não ter chegado (não é seguro trocar ficheiros com o jogo já a arrancar). Nesse caso, no fim
+da sessão o agente avisa de conflito em vez de perder progresso.
+
+O agente é leve: verifica os processos de 3 em 3 segundos e só lê os ficheiros de save quando a data ou o tamanho mudam.
+
 ## Estrutura
 
 ```
 src/GameSaveSync.Core    Biblioteca: manifesto, deteção, resolução de caminhos, scan, backup/restauro
 src/GameSaveSync.Cli     Aplicação de linha de comandos (gss)
+src/GameSaveSync.Agent   Agente em segundo plano, sem janela (gss-agent)
 tests/GameSaveSync.SmokeTests   Testes automáticos sem dependências (dotnet run)
 ```
 
@@ -130,7 +166,8 @@ dotnet run --project tests/GameSaveSync.SmokeTests -c Release
 
 Cobrem normalização de nomes, matching, globs, importação do manifesto, backup, deteção de alterações,
 restauro entre "duas máquinas", proteção contra caminhos maliciosos, a lógica de sincronização
-(envio, restauro, conflitos, retenção) com uma cloud simulada, e os pedidos ao OneDrive/login com HTTP simulado.
+(envio, restauro, conflitos, retenção) com uma cloud simulada, os pedidos ao OneDrive/login com HTTP simulado, e o motor de sincronização automática (jogo aberto/fechado,
+suspensão, falhas de rede, instância única).
 Validado em Windows real com um jogo fora da Steam (repack): backup no PC fixo e restauro numa ROG Ally,
 com o progresso intacto. O backup de chaves de registo **ainda não foi validado em Windows real**:
 reporta qualquer problema nas issues.

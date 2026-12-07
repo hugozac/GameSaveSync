@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 — Fase 3: sincronização automática — em teste
+- Novo `gss-agent.exe` (sem janela) e comandos `gss agent install|status|log|start|stop|uninstall` e `gss watch`.
+- Deteção de jogos abertos/fechados pelo executável dentro da pasta de instalação; nunca sincroniza um jogo aberto.
+- Envio automático após fechar o jogo; sincronização geral ao iniciar, ao acordar da suspensão e de 5 em 5 minutos.
+- Repetição com pausas crescentes quando a rede falha.
+- Atalho por assinatura de ficheiros (nome, tamanho, data): as verificações frequentes não voltam a ler saves que não mudaram.
+
 ## 0.2.0 — Fase 2: cloud (OneDrive)
 - Validado em Windows real entre um PC fixo e uma ROG Ally (jogar, gravar, `gss sync` nas duas).
 - Login Microsoft com OAuth 2.0 + PKCE (browser) ou código de dispositivo (`--device-code`); sem bibliotecas externas.

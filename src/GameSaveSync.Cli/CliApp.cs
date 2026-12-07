@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Net;
+using System.Runtime.Versioning;
+using GameSaveSync.Core.Auto;
 using GameSaveSync.Core.Backup;
 using GameSaveSync.Core.Cloud;
 using GameSaveSync.Core.Config;
@@ -741,6 +743,176 @@ internal sealed class CliApp
                 Ui.Warn($"{o.Game}: {o.Message}"); break;
             default:
                 Ui.Error($"{o.Game}: {o.Message}"); break;
+        }
+    }
+
+
+    // ───────────────────────── Agente automático ─────────────────────────
+
+    private sealed class ConsoleAgentLog : IAgentLog
+    {
+        public void Write(string level, string message)
+        {
+            var color = level switch { "AVISO" => ConsoleColor.Yellow, "ERRO" => ConsoleColor.Red, _ => ConsoleColor.Gray };
+            Ui.Line($"{DateTime.Now:HH:mm:ss}  {message}", color);
+        }
+    }
+
+    public async Task<int> WatchAsync()
+    {
+        if (AgentHost.IsRunning(_paths))
+        {
+            Ui.Warn("Já há um agente a correr em segundo plano. Pára-o primeiro com: gss agent stop");
+            return 1;
+        }
+
+        Ui.Line("Sincronização automática ativa (Ctrl+C para parar).", ConsoleColor.Cyan);
+        using var cts = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
+
+        return await AgentHost.RunAsync(_paths, new ConsoleAgentLog(), cts.Token);
+    }
+
+    private static string? AgentExePath()
+    {
+        foreach (var name in new[] { "gss-agent.exe", "gss-agent" })
+        {
+            var path = Path.Combine(AppContext.BaseDirectory, name);
+            if (File.Exists(path)) return path;
+        }
+        return null;
+    }
+
+    private static void StartAgentProcess(string exe) =>
+        Process.Start(new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WorkingDirectory = Path.GetDirectoryName(exe)!,
+        });
+
+    private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunValueName = "GameSaveSync";
+
+    [SupportedOSPlatform("windows")]
+    private static void SetAutostart(string exe)
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKeyPath);
+        key.SetValue(RunValueName, $"\"{exe}\"");
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void RemoveAutostart()
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
+        key?.DeleteValue(RunValueName, throwOnMissingValue: false);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static bool HasAutostart()
+    {
+        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKeyPath);
+        return key?.GetValue(RunValueName) is string;
+    }
+
+    private bool StopAgentAndWait()
+    {
+        if (!AgentHost.IsRunning(_paths)) return true;
+        AgentHost.RequestStop(_paths);
+        for (var i = 0; i < 40; i++)
+        {
+            Thread.Sleep(250);
+            if (!AgentHost.IsRunning(_paths)) return true;
+        }
+        return false;
+    }
+
+    public int Agent(Args args)
+    {
+        var sub = args.Positional.FirstOrDefault()?.ToLowerInvariant() ?? "status";
+
+        switch (sub)
+        {
+            case "install":
+            {
+                var exe = AgentExePath();
+                if (exe is null) { Ui.Error("Não encontrei o gss-agent.exe ao lado do gss.exe (ver README, secção Agente)."); return 1; }
+                if (!OperatingSystem.IsWindows()) { Ui.Error("O arranque com o Windows só existe no Windows."); return 1; }
+
+                SetAutostart(exe);
+                Ui.Ok("O agente vai arrancar sempre que iniciares sessão no Windows.");
+
+                if (!AgentHost.IsRunning(_paths))
+                {
+                    StartAgentProcess(exe);
+                    Ui.Ok("Agente iniciado agora em segundo plano.");
+                }
+                if (string.IsNullOrWhiteSpace(_settings.CloudClientId))
+                    Ui.Warn("Falta configurar a cloud (gss config cloud-client-id e gss cloud login); o agente espera por isso.");
+                Ui.Dim("Vê o estado com: gss agent status");
+                return 0;
+            }
+
+            case "uninstall":
+            {
+                if (OperatingSystem.IsWindows()) RemoveAutostart();
+                var stopped = StopAgentAndWait();
+                Ui.Ok(stopped ? "Agente removido do arranque e parado." : "Removido do arranque; o agente ainda não parou (tenta: gss agent stop).");
+                return 0;
+            }
+
+            case "start":
+            {
+                var exe = AgentExePath();
+                if (exe is null) { Ui.Error("Não encontrei o gss-agent.exe ao lado do gss.exe."); return 1; }
+                if (AgentHost.IsRunning(_paths)) { Ui.Line("O agente já está a correr."); return 0; }
+                StartAgentProcess(exe);
+                Ui.Ok("Agente iniciado em segundo plano.");
+                return 0;
+            }
+
+            case "stop":
+            {
+                if (!AgentHost.IsRunning(_paths)) { Ui.Line("O agente não está a correr."); return 0; }
+                if (StopAgentAndWait()) Ui.Ok("Agente parado.");
+                else { Ui.Warn("O agente não respondeu a tempo."); return 1; }
+                return 0;
+            }
+
+            case "log":
+            {
+                var logFile = Path.Combine(_paths.DataDir, "agent.log");
+                if (!File.Exists(logFile)) { Ui.Line("Ainda não há registo do agente."); return 0; }
+                foreach (var line in File.ReadLines(logFile).TakeLast(40)) Ui.Line(line);
+                return 0;
+            }
+
+            case "status":
+            {
+                var running = AgentHost.IsRunning(_paths);
+                Ui.Line($"Agente:        {(running ? "a correr" : "parado")}", running ? ConsoleColor.Green : ConsoleColor.Yellow);
+                if (OperatingSystem.IsWindows())
+                    Ui.Line($"Arranca com o Windows:  {(HasAutostart() ? "sim" : "não (gss agent install)")}");
+
+                var st = AgentStatus.TryLoad(_paths);
+                if (st is null) { Ui.Dim("Ainda não há estado registado."); return 0; }
+
+                if (running)
+                    Ui.Line($"A correr desde: {Ui.Local(st.StartedUtc)}");
+                if (st.RunningGames.Count > 0)
+                    Ui.Line($"Jogos abertos:  {string.Join(", ", st.RunningGames)}");
+                if (st.LastSyncActivityUtc is { } last)
+                    Ui.Line($"Última atividade de sincronização: {Ui.Local(last)}");
+                if (!string.IsNullOrEmpty(st.LastWarning))
+                    Ui.Warn(st.LastWarning);
+
+                foreach (var (name, g) in st.Games.OrderByDescending(kv => kv.Value.AtUtc).Take(10))
+                    Ui.Line($"  {Ui.Local(g.AtUtc)}  {Ui.Cut(name, 36),-36}  {g.Message}", ConsoleColor.DarkGray);
+                return 0;
+            }
+
+            default:
+                return Ui.UnknownCommand("agent " + sub);
         }
     }
 

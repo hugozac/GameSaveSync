@@ -62,12 +62,17 @@ public sealed class CloudSyncService
             var downloaded = down0;
 
             var scan = SaveScanner.Scan(game, ctx, _manager.ScanOptionsFor(tracked));
-            var localHash = _manager.Backups.ComputeContentHash(scan);
+            _settings.SyncBases.TryGetValue(game.Name, out var baseState);
+
+            // Se nenhum ficheiro mudou (nomes, tamanhos, datas) desde a última sincronização, não os voltamos a ler.
+            var signature = ScanSignature(scan);
+            var localHash = signature is not null && baseState?.LocalSignature == signature
+                ? baseState.ContentHash
+                : _manager.Backups.ComputeContentHash(scan);
 
             // O snapshot mais recente "a sério" (os de segurança antes de restauros não contam como progresso).
             var latest = _manager.Store.List(game.Name)
                 .FirstOrDefault(s => s.Metadata.Reason != "pre-restore");
-            _settings.SyncBases.TryGetValue(game.Name, out var baseState);
 
             // 1. Nada em lado nenhum.
             if (latest is null)
@@ -80,7 +85,7 @@ public sealed class CloudSyncService
             // 2. Já está igual.
             if (localHash == latest.Metadata.ContentHash)
             {
-                MarkSynced(game.Name, latest.Metadata);
+                MarkSynced(game.Name, latest.Metadata, signature);
                 return new SyncOutcome(game.Name, SyncAction.InSync, "Já está sincronizado.", uploaded, downloaded);
             }
 
@@ -126,7 +131,7 @@ public sealed class CloudSyncService
             return new SyncOutcome(game.Name, SyncAction.NothingToSync, "Sem saves para enviar.");
 
         var (up, down) = await ExchangeAsync(game.Name, ct).ConfigureAwait(false);
-        MarkSynced(game.Name, backup.Snapshot);
+        MarkSynced(game.Name, backup.Snapshot, CurrentSignature(game, ctx, tracked));
         return new SyncOutcome(game.Name, SyncAction.Uploaded,
             $"Enviado para a cloud ({backup.Snapshot.Files.Count + backup.Snapshot.Registry.Count} itens).",
             uploaded + up, downloaded + down);
@@ -144,20 +149,36 @@ public sealed class CloudSyncService
                 "Há saves na cloud, mas não os consegui colocar aqui (o jogo está instalado e marcado?). " +
                 string.Join(" ", result.Warnings.Take(1)), uploaded, downloaded);
 
-        MarkSynced(game.Name, snapshot.Metadata);
+        MarkSynced(game.Name, snapshot.Metadata, CurrentSignature(game, ctx, tracked));
         var extra = result.Skipped > 0 ? $" ({result.Skipped} ignorado(s))" : "";
         return new SyncOutcome(game.Name, SyncAction.Restored,
             $"Restaurado da cloud (versão de {snapshot.Metadata.MachineName}, {snapshot.Metadata.CreatedUtc.ToLocalTime():yyyy-MM-dd HH:mm}){extra}.",
             uploaded, downloaded);
     }
 
-    private void MarkSynced(string gameName, SnapshotMetadata snapshot) =>
+    private void MarkSynced(string gameName, SnapshotMetadata snapshot, string? signature) =>
         _settings.SyncBases[gameName] = new SyncBase
         {
             SnapshotId = snapshot.SnapshotId,
             ContentHash = snapshot.ContentHash,
             SyncedUtc = DateTime.UtcNow,
+            LocalSignature = signature,
         };
+
+    private string? CurrentSignature(ManifestGame game, ResolveContext ctx, TrackedGame? tracked) =>
+        ScanSignature(SaveScanner.Scan(game, ctx, _manager.ScanOptionsFor(tracked)));
+
+    /// <summary>Assinatura de uma análise (null se houver chaves de registo: essas mudam sem alterar ficheiros).</summary>
+    internal static string? ScanSignature(SaveScanResult scan)
+    {
+        if (scan.RegistryKeys.Count > 0 || scan.Files.Count == 0) return null;
+
+        var lines = scan.Files
+            .Select(f => $"{f.Placeholder}|{f.RelativePath}|{f.Size}|{f.LastWriteUtc.ToUniversalTime().Ticks}")
+            .OrderBy(l => l, StringComparer.Ordinal);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(string.Join('\n', lines))));
+    }
 
     // ───────────── Troca de snapshots ─────────────
 

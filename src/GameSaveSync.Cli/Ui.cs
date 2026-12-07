@@ -84,7 +84,7 @@ internal static class Ui
     public static void PrintHelp()
     {
         Line("GameSaveSync (gss) — backup e restauro de saves de jogos", ConsoleColor.Cyan);
-        Line("Aplicação criada com ajuda de IA. Fase 2: backups locais + sincronização com o OneDrive.");
+        Line("Aplicação criada com ajuda de IA. Backups locais, sincronização com o OneDrive e agente automático.");
         Line();
         Line("Primeiros passos:");
         Line("  gss setup                      Assistente: analisa o PC e deixa-te escolher que jogos guardar");
@@ -110,6 +110,11 @@ internal static class Ui
         Line("  sync [texto] [--keep-local|--keep-cloud]");
         Line("                                 Sincroniza com a cloud: envia saves novos, traz os da outra máquina");
         Line("                                 e deteta conflitos (nunca sobrescreve sem avisar)");
+        Line("  watch                          Sincronização automática nesta janela (Ctrl+C para parar)");
+        Line("  agent install                  Instala o agente em segundo plano: arranca com o Windows, sem janela,");
+        Line("                                 e sincroniza ao abrir/fechar jogos e de 5 em 5 minutos");
+        Line("  agent status | log             Estado do agente / últimas linhas do registo");
+        Line("  agent start | stop | uninstall Arrancar, parar ou remover o agente");
         Line("  config cloud-client-id <id>    Define o ID da aplicação registada na Microsoft (ver README)");
         Line("  config show                    Mostra a configuração");
         Line("  config backup-root <pasta>     Define a pasta dos backups");
