@@ -187,9 +187,11 @@ internal static class AutoSyncTests
         var memLog = new MemoryLog(log);
 
         check("sem agente a correr", !AgentHost.IsRunning(paths));
-        var agent1 = Task.Run(() => AgentHost.RunAsync(paths, memLog, CancellationToken.None));
+        var agent1 = Task.Run(() => AgentHost.RunAsync(paths, memLog, CancellationToken.None,
+            hostOptions: new AgentHostOptions { UiPort = 0, AutoManifest = false }));
         check("agente arranca e fica registado como a correr", await WaitUntil(() => AgentHost.IsRunning(paths)));
-        var second = await AgentHost.RunAsync(paths, memLog, CancellationToken.None);
+        var second = await AgentHost.RunAsync(paths, memLog, CancellationToken.None,
+            hostOptions: new AgentHostOptions { UiPort = 0, AutoManifest = false });
         check("segundo agente recusa-se a arrancar (código 3)", second == 3);
         check("sem configuração: fica à espera e explica porquê",
             await WaitUntil(() => AgentStatus.TryLoad(paths)?.LastWarning?.Contains("ID da aplica") == true));

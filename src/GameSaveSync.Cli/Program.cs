@@ -64,6 +64,7 @@ internal static class Program
                 "setup" => await app.SetupAsync(args),
                 "manifest" => await app.ManifestAsync(args),
                 "scan" => await app.ScanAsync(args),
+                "detect" => app.Detect(args),
                 "search" => await app.SearchAsync(args),
                 "map" => await app.MapAsync(args),
                 "track" => await app.TrackAsync(args),
@@ -75,6 +76,7 @@ internal static class Program
                 "cloud" => await app.CloudAsync(args),
                 "sync" => await app.SyncAsync(args),
                 "watch" => await app.WatchAsync(),
+                "ui" => await app.UiAsync(),
                 "agent" => app.Agent(args),
                 _ => Ui.UnknownCommand(args.Command),
             };

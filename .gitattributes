@@ -1,0 +1,9 @@
+* text=auto
+*.cs text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+*.png binary
+*.ico binary
+*.woff2 binary
+*.jpg binary
+*.zip binary

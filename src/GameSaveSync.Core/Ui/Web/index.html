@@ -1,0 +1,1268 @@
+<!doctype html>
+<html lang="{{LANG}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GameSaveSync</title>
+<link rel="icon" type="image/png" sizes="256x256" href="/icon.png">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<style>
+@font-face{font-family:"Press Start 2P";src:url(/fonts/press-start-2p.woff2) format("woff2");font-weight:400;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;}
+@font-face{font-family:"VT323";src:url(/fonts/vt323.woff2) format("woff2");font-weight:400;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;}
+:root{
+  --bg:#080f2c; --bg2:#0b1238; --panel:#10184a; --panel2:#18226a; --ink:#04061a;
+  --line:#3b43c4; --text:#f3f0ff; --muted:#9ea8ff;
+  --pink:#ff4fd8; --purple:#9a63ff; --cyan:#41d6ff; --yellow:#ffd84a; --orange:#ff9a3d;
+  --ok:#52ffb8; --warn:#ffd84a; --bad:#ff5a8a;
+  --display:"Press Start 2P","Courier New",monospace; --body:"VT323","Courier New",monospace;
+  color-scheme: dark;
+}
+*{box-sizing:border-box;}
+html,body{margin:0;height:100%;}
+body{
+  font-family:var(--body); font-size:23px; line-height:1.12; color:var(--text);
+  background:
+    radial-gradient(900px 520px at 8% -8%, rgba(255,79,216,.22), transparent 62%),
+    radial-gradient(900px 520px at 100% 0%, rgba(65,214,255,.16), transparent 58%),
+    var(--bg);
+  background-attachment:fixed; -webkit-font-smoothing:none; font-smooth:never;
+}
+/* grelha em perspetiva no fundo */
+body::before{content:"";position:fixed;left:-60%;right:-60%;bottom:0;height:52vh;z-index:-2;pointer-events:none;
+  background:
+    linear-gradient(to top, rgba(255,79,216,.28), transparent 70%),
+    repeating-linear-gradient(90deg, rgba(154,99,255,.65) 0 2px, transparent 2px 76px),
+    repeating-linear-gradient(0deg, rgba(65,214,255,.55) 0 2px, transparent 2px 54px);
+  transform:perspective(420px) rotateX(64deg); transform-origin:50% 100%;
+  -webkit-mask-image:linear-gradient(to top,#000 0%,transparent 78%); mask-image:linear-gradient(to top,#000 0%,transparent 78%); opacity:.55;}
+/* scanlines + vinheta (efeito CRT, muito subtil) */
+body:not(.no-crt)::after{content:"";position:fixed;inset:0;z-index:200;pointer-events:none;
+  background:
+    repeating-linear-gradient(0deg, rgba(0,0,0,.11) 0 1px, transparent 1px 3px),
+    radial-gradient(ellipse at center, transparent 60%, rgba(2,4,18,.45) 100%);}
+button{font:inherit;color:inherit;}
+.hidden{display:none!important;}
+
+/* ───── Cabeçalho ───── */
+header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:10px 28px;
+  background:rgba(8,15,44,.92);border-bottom:4px solid transparent;
+  border-image:linear-gradient(90deg,var(--pink),var(--purple),var(--cyan),var(--yellow)) 1;}
+.logo{display:flex;align-items:center;gap:14px;}
+.logo img{width:70px;height:70px;image-rendering:auto;filter:drop-shadow(0 0 10px rgba(154,99,255,.7));}
+.logo .word{display:flex;flex-direction:column;gap:7px;}
+.logo .name{font-family:var(--display);font-size:17px;letter-spacing:1px;line-height:1;
+  background:linear-gradient(180deg,#ffd0f6 0%,#ff4fd8 38%,#8f5bff 62%,#41d6ff 100%);-webkit-background-clip:text;background-clip:text;color:transparent;
+  filter:drop-shadow(2px 2px 0 #1a0b4a);}
+.logo .tagline{font-family:var(--display);font-size:7px;letter-spacing:2px;color:var(--cyan);}
+.logo .tagline b{color:var(--yellow);font-weight:400;}
+.spacer{flex:1;}
+.chip{display:inline-flex;align-items:center;gap:9px;padding:6px 12px;font-size:21px;color:var(--muted);white-space:nowrap;
+  background:var(--ink);border:3px solid var(--line);box-shadow:3px 3px 0 #02030f;}
+.chip b{color:var(--text);font-weight:400;text-transform:uppercase;}
+.dot{width:10px;height:10px;background:var(--muted);flex:none;}
+.dot.ok{background:var(--ok);box-shadow:0 0 8px var(--ok);}
+.dot.warn{background:var(--warn);box-shadow:0 0 8px var(--warn);}
+.dot.bad{background:var(--bad);box-shadow:0 0 8px var(--bad);}
+.dot.busy{background:var(--cyan);box-shadow:0 0 8px var(--cyan);animation:blink 1s steps(2) infinite;}
+@keyframes blink{50%{opacity:.15;}}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:11px 16px;cursor:pointer;
+  font-family:var(--display);font-size:10px;letter-spacing:.5px;text-transform:uppercase;line-height:1.3;
+  background:var(--panel2);border:3px solid var(--line);color:var(--text);
+  box-shadow:0 4px 0 var(--ink),inset 0 0 0 2px rgba(255,255,255,.07);transition:none;}
+.btn:hover:not(:disabled){border-color:var(--cyan);color:#fff;box-shadow:0 4px 0 var(--ink),0 0 16px rgba(65,214,255,.55),inset 0 0 0 2px rgba(255,255,255,.1);transform:translateY(-2px);}
+.btn:active:not(:disabled){transform:translateY(3px);box-shadow:0 1px 0 var(--ink);}
+.btn:disabled{opacity:.4;cursor:not-allowed;}
+.btn.primary{background:linear-gradient(#ff7be8,#c43cff);border-color:#ffd6f8;color:#2a0a44;
+  box-shadow:0 4px 0 #6a1b9a,0 0 18px rgba(255,79,216,.55),inset 0 0 0 2px rgba(255,255,255,.25);}
+.btn.primary:hover:not(:disabled){border-color:#fff;color:#1a0430;box-shadow:0 4px 0 #6a1b9a,0 0 26px rgba(255,79,216,.85),inset 0 0 0 2px rgba(255,255,255,.35);}
+.btn.danger{border-color:var(--bad);color:#ffc2d4;}
+.btn.ghost{background:transparent;}
+.btn.small{min-height:34px;padding:8px 11px;font-size:8px;}
+.btn:focus-visible,.card:focus-visible,.cand:focus-visible,input:focus-visible{outline:3px dashed var(--yellow);outline-offset:3px;}
+
+main{padding:24px 28px 90px;max-width:1700px;margin:0 auto;}
+
+/* ───── Faixas ───── */
+.banner{display:flex;gap:18px;align-items:center;flex-wrap:wrap;padding:16px 18px;margin-bottom:20px;
+  background:linear-gradient(135deg,rgba(255,79,216,.16),rgba(65,214,255,.10));
+  border:3px solid var(--purple);box-shadow:5px 5px 0 var(--ink),0 0 24px rgba(154,99,255,.3);}
+.banner.bad{border-color:var(--bad);background:rgba(255,90,138,.10);}
+.banner h3{margin:0 0 8px;font-family:var(--display);font-size:11px;line-height:1.5;color:var(--yellow);font-weight:400;}
+.banner p{margin:0;color:var(--muted);font-size:22px;line-height:1.1;}
+.banner .grow{flex:1;min-width:240px;}
+.banner .actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center;}
+.code{font-family:var(--display);font-size:16px;letter-spacing:4px;padding:8px 12px;margin-left:10px;background:var(--ink);border:3px dashed var(--cyan);color:var(--yellow);}
+input[type=text],input[type=password]{min-height:44px;padding:8px 12px;width:340px;max-width:100%;font-family:var(--body);font-size:23px;
+  background:var(--ink);border:3px solid var(--line);color:var(--text);box-shadow:inset 3px 3px 0 #02030f;caret-color:var(--pink);}
+input::placeholder{color:#5b64c0;}
+.select{min-height:44px;padding:8px 12px;width:100%;font-family:var(--body);font-size:23px;background:var(--ink);border:3px solid var(--line);color:var(--text);}
+.select option{background:var(--ink);color:var(--text);}
+
+/* ───── Filtros ───── */
+.toolbar{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:24px;}
+.filters{display:flex;gap:10px;flex-wrap:wrap;}
+.filter{padding:10px 12px;cursor:pointer;font-family:var(--display);font-size:9px;text-transform:uppercase;letter-spacing:.5px;
+  background:var(--ink);border:3px solid var(--line);color:var(--muted);box-shadow:3px 3px 0 #02030f;}
+.filter:hover{color:#fff;border-color:var(--cyan);}
+.filter.active{background:var(--cyan);border-color:#c8f4ff;color:#04122c;box-shadow:3px 3px 0 #0a5f80;}
+.filter .n{margin-left:8px;opacity:.75;}
+.search{margin-left:auto;}
+.search input{width:270px;}
+
+/* ───── Grelha ───── */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:26px;}
+.card{position:relative;aspect-ratio:2/3;overflow:hidden;cursor:pointer;background:var(--panel);isolation:isolate;
+  border:4px solid #6a5cff;box-shadow:7px 7px 0 var(--ink),0 0 22px rgba(154,99,255,.28);transition:none;}
+.card:hover{border-color:var(--pink);transform:translate(-3px,-3px);box-shadow:10px 10px 0 var(--ink),0 0 30px rgba(255,79,216,.6);}
+.card .art,.card .ph{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1;}
+.card .ph{display:grid;place-items:center;font-family:var(--display);font-size:34px;color:rgba(255,255,255,.92);text-shadow:4px 4px 0 rgba(0,0,0,.45);}
+.card .shade{position:absolute;inset:0;z-index:0;background:linear-gradient(to top,rgba(4,6,26,.98) 0%,rgba(4,6,26,.72) 30%,transparent 58%);}
+.card .info{position:absolute;left:0;right:0;bottom:0;padding:12px 12px 11px;z-index:1;}
+.card .name{font-size:25px;line-height:.98;text-transform:uppercase;letter-spacing:.5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-shadow:2px 2px 0 #000;}
+.card .state{margin-top:7px;display:flex;align-items:flex-start;gap:8px;font-size:19px;color:#c9ceff;line-height:1;}
+.card .state .dot{margin-top:4px;}
+.card .state .t{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;}
+.card .ribbon{position:absolute;top:10px;right:10px;z-index:2;padding:6px 8px;font-family:var(--display);font-size:8px;letter-spacing:.5px;
+  background:var(--ink);color:var(--yellow);border:2px solid var(--yellow);box-shadow:3px 3px 0 #000;}
+.card.st-running{border-color:var(--yellow);box-shadow:7px 7px 0 var(--ink),0 0 26px rgba(255,216,74,.5);}
+.card.st-running .ribbon{background:var(--yellow);color:#2b2000;}
+.card.st-conflict,.card.st-error{border-color:var(--bad);box-shadow:7px 7px 0 var(--ink),0 0 26px rgba(255,90,138,.55);}
+.card.st-conflict .ribbon,.card.st-error .ribbon{background:var(--bad);color:#2a0010;border-color:#ffc2d4;animation:blink 1s steps(2) infinite;}
+.card.st-pending .ribbon{border-color:var(--orange);color:var(--orange);}
+.card.st-synced{border-color:#4d6bff;}
+.card.st-cloud .art,.card.st-cloud .ph,.card.st-untracked .art,.card.st-untracked .ph{filter:grayscale(.8) brightness(.75);}
+.card.st-cloud{border-style:dashed;border-color:var(--cyan);}
+
+.empty{text-align:center;padding:34px 20px 20px;color:var(--muted);}
+.empty .hero-logo{width:330px;max-width:80%;height:auto;margin:0 auto;display:block;filter:drop-shadow(0 0 26px rgba(154,99,255,.6));animation:float 2.4s steps(6) infinite;}
+@keyframes float{50%{transform:translateY(-8px);}}
+.empty h2{font-family:var(--display);font-size:16px;line-height:1.6;color:var(--yellow);margin:20px 0 10px;font-weight:400;text-shadow:3px 3px 0 #3a1a00;}
+.empty p{max-width:600px;margin:0 auto 24px;font-size:25px;line-height:1.05;}
+.empty .press{font-family:var(--display);font-size:9px;color:var(--cyan);margin-bottom:14px;animation:blink 1s steps(2) infinite;}
+
+/* ───── Janela lateral ───── */
+.scrim{position:fixed;inset:0;background:rgba(2,4,18,.72);z-index:30;opacity:0;pointer-events:none;}
+.scrim.show{opacity:1;pointer-events:auto;}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(480px,100vw);z-index:40;background:var(--panel);
+  border-left:4px solid var(--pink);box-shadow:-10px 0 0 var(--ink),-30px 0 60px rgba(255,79,216,.25);
+  transform:translateX(105%);transition:transform .18s steps(5);overflow-y:auto;}
+.drawer.show{transform:none;}
+.titlebar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:9px 10px 9px 14px;
+  background:linear-gradient(90deg,#ff4fd8,#9a63ff 55%,#41d6ff);color:#1a0933;font-family:var(--display);font-size:10px;letter-spacing:.5px;}
+.titlebar span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.titlebar .x{width:30px;height:30px;display:grid;place-items:center;cursor:pointer;background:var(--ink);color:var(--yellow);border:3px solid #fff;font-family:var(--display);font-size:11px;box-shadow:2px 2px 0 rgba(0,0,0,.5);}
+.titlebar .x:hover{background:var(--bad);color:#fff;}
+.drawer .hero{position:relative;height:210px;overflow:hidden;background:var(--panel2);border-bottom:4px solid var(--ink);}
+.drawer .hero .art,.drawer .hero .ph{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 25%;}
+.drawer .hero .ph{display:grid;place-items:center;font-family:var(--display);font-size:60px;color:rgba(255,255,255,.9);}
+.drawer .hero::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,var(--panel) 0%,rgba(16,24,74,.2) 60%),repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px);}
+.drawer .body{padding:0 22px 40px;margin-top:-34px;position:relative;z-index:2;}
+.drawer h2{margin:0 0 14px;font-family:var(--display);font-size:18px;line-height:1.5;text-transform:uppercase;font-weight:400;color:#fff;text-shadow:3px 3px 0 #3a0a5a,0 0 14px rgba(255,79,216,.6);}
+.drawer .status{display:flex;align-items:center;gap:10px;color:#d5d9ff;margin-bottom:18px;font-size:24px;}
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:20px;}
+.fact{background:var(--ink);border:3px solid var(--line);padding:9px 11px;box-shadow:3px 3px 0 #02030f;}
+.fact .k{color:var(--muted);font-family:var(--display);font-size:7px;letter-spacing:.5px;margin-bottom:8px;text-transform:uppercase;}
+.fact .v{font-size:26px;line-height:1;}
+.row-actions{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px;}
+.path{color:var(--muted);font-size:20px;word-break:break-all;margin-bottom:18px;}
+h4{margin:26px 0 12px;font-family:var(--display);font-size:9px;font-weight:400;letter-spacing:1px;color:var(--cyan);text-transform:uppercase;}
+h4::before{content:"▶ ";color:var(--pink);}
+.snap{display:flex;align-items:center;gap:12px;padding:10px 12px;margin-bottom:10px;background:var(--ink);border:3px solid var(--line);}
+.snap:hover{border-color:var(--purple);}
+.snap .meta{flex:1;min-width:0;}
+.snap .when{font-size:25px;line-height:1;}
+.snap .sub{color:var(--muted);font-size:19px;margin-top:4px;}
+.tag{display:inline-block;padding:3px 6px;margin-left:8px;font-family:var(--display);font-size:7px;vertical-align:3px;background:var(--orange);color:#2a1300;}
+.conflict-box{padding:14px;margin-bottom:20px;background:rgba(255,90,138,.10);border:3px solid var(--bad);box-shadow:4px 4px 0 var(--ink),0 0 22px rgba(255,90,138,.35);}
+.conflict-box p{margin:0 0 14px;color:#ffd0dc;line-height:1.08;font-size:23px;}
+
+/* ───── Diálogos ───── */
+.modal{position:fixed;inset:0;z-index:60;display:grid;place-items:center;padding:20px;background:rgba(2,4,18,.8);}
+.dialog{width:min(780px,100%);max-height:88vh;overflow:auto;background:var(--panel);border:4px solid var(--purple);padding:24px;box-shadow:8px 8px 0 var(--ink),0 0 40px rgba(154,99,255,.4);}
+.dialog.narrow{width:min(470px,100%);}
+.dialog h3{margin:-24px -24px 20px;padding:12px 16px;font-family:var(--display);font-size:11px;font-weight:400;letter-spacing:.5px;color:#1a0933;
+  background:linear-gradient(90deg,#ff4fd8,#9a63ff 55%,#41d6ff);}
+.dialog p{color:var(--muted);line-height:1.1;margin:0 0 16px;font-size:24px;}
+.dialog .footer{display:flex;gap:12px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap;align-items:center;}
+.cands{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px;margin:16px 0;}
+.cand{position:relative;aspect-ratio:2/3;overflow:hidden;cursor:pointer;border:4px solid #46509a;background:var(--panel2);isolation:isolate;box-shadow:4px 4px 0 var(--ink);}
+.cand.sel{border-color:var(--ok);box-shadow:4px 4px 0 var(--ink),0 0 20px rgba(82,255,184,.55);}
+.cand.done{opacity:.45;cursor:default;}
+.cand .art,.cand .ph{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1;}
+.cand .ph{display:grid;place-items:center;font-family:var(--display);font-size:26px;color:rgba(255,255,255,.9);}
+.cand .shade{position:absolute;inset:0;background:linear-gradient(to top,rgba(4,6,26,.96),transparent 62%);}
+.cand .cap{position:absolute;left:9px;right:9px;bottom:8px;font-size:23px;line-height:.98;text-transform:uppercase;text-shadow:2px 2px 0 #000;}
+.cand .cap small{display:block;color:#aeb5ff;font-size:18px;margin-top:3px;text-transform:none;}
+.cand .check{position:absolute;top:8px;right:8px;width:26px;height:26px;background:var(--ink);border:3px solid #fff;display:grid;place-items:center;font-family:var(--display);font-size:11px;color:transparent;}
+.cand.sel .check{background:var(--ok);border-color:#fff;color:#04281a;}
+.spinner{width:20px;height:20px;border:4px solid var(--cyan);border-right-color:transparent;display:inline-block;vertical-align:-5px;margin-right:12px;animation:spin .8s steps(8) infinite;}
+@keyframes spin{to{transform:rotate(360deg);}}
+
+.activity{margin-top:40px;}
+.activity summary{cursor:pointer;color:var(--cyan);font-family:var(--display);font-size:9px;letter-spacing:1px;text-transform:uppercase;}
+.activity ul{list-style:none;margin:14px 0 0;padding:14px;background:var(--ink);border:3px solid var(--line);}
+.activity li{padding:5px 0;font-size:21px;color:#b9c0ff;display:flex;gap:14px;line-height:1.05;}
+.activity li::before{content:">";color:var(--pink);}
+.activity li time{color:var(--yellow);flex:none;}
+
+.toasts{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:90;display:flex;flex-direction:column;gap:10px;align-items:center;pointer-events:none;}
+.toast{padding:12px 18px;background:var(--ink);border:3px solid var(--ok);color:var(--ok);font-size:24px;box-shadow:5px 5px 0 #000,0 0 22px rgba(82,255,184,.4);max-width:min(600px,92vw);}
+.toast::before{content:"> ";}
+.toast.bad{border-color:var(--bad);color:#ffb3c9;box-shadow:5px 5px 0 #000,0 0 22px rgba(255,90,138,.4);}
+
+
+/* ───── Separadores por plataforma (diálogo «Adicionar jogos») ───── */
+.tabs{display:flex;gap:10px;flex-wrap:wrap;margin:4px 0 16px;padding-bottom:14px;border-bottom:3px dashed var(--line);}
+.tab{padding:10px 12px;cursor:pointer;font-family:var(--display);font-size:9px;text-transform:uppercase;letter-spacing:.5px;
+  background:var(--ink);border:3px solid var(--line);color:var(--muted);box-shadow:3px 3px 0 #02030f;}
+.tab:hover{color:#fff;border-color:var(--cyan);}
+.tab.active{background:var(--cyan);border-color:#c8f4ff;color:#04122c;box-shadow:3px 3px 0 #0a5f80;}
+.tab .n{margin-left:8px;opacity:.75;}
+.selbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:6px;}
+.selbar .hint{color:var(--muted);font-size:21px;}
+.plat{position:absolute;top:9px;left:9px;z-index:2;padding:5px 7px;font-family:var(--display);font-size:7px;letter-spacing:.5px;
+  background:var(--ink);border:2px solid var(--line);box-shadow:2px 2px 0 #000;color:var(--text);}
+.plat.steam{color:#66c0f4;border-color:#66c0f4;}
+.plat.gog{color:#c79bff;border-color:#c79bff;}
+.plat.epic{color:#fff;border-color:#fff;}
+.plat.other{color:var(--ok);border-color:var(--ok);}
+.plat.saves{color:var(--warn);border-color:var(--warn);}
+.check-row{display:flex;align-items:center;gap:12px;font-size:23px;color:var(--text);cursor:pointer;}
+.check-row input{width:22px;height:22px;accent-color:var(--pink);}
+
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;}}
+
+@media (max-width:720px){header{padding:10px 14px;}main{padding:16px 14px 90px;}.grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px;}.search{width:100%;margin-left:0;}.search input{width:100%;}.logo .name{font-size:13px;}}
+
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <img src="/emblem.png" alt="" width="70" height="70">
+    <div class="word"><div class="name">GAMESAVESYNC</div><div class="tagline">CLOUD <b>GAMING</b> SAVES</div></div>
+  </div>
+  <div class="spacer"></div>
+  <span class="chip" id="chipMachine"></span>
+  <span class="chip" id="chipCloud"></span>
+  <button class="btn" id="btnSyncAll" data-i18n="hdr.syncall">Sincronizar tudo</button>
+  <button class="btn primary" id="btnAdd" data-i18n="hdr.add">+ Adicionar jogos</button>
+  <button class="btn ghost" id="btnSettings" aria-label="Definições" data-i18n="hdr.settings" data-i18n-aria="hdr.settings.aria">Config</button>
+</header>
+
+<main>
+  <div id="bannersTop"></div>
+  <div id="banners"></div>
+  <div class="toolbar" id="toolbar">
+    <div class="filters" id="filters"></div>
+    <div class="search"><input type="text" id="search" placeholder="Procurar jogo…" aria-label="Procurar jogo" data-i18n-ph="search.ph" data-i18n-aria="search.aria"></div>
+  </div>
+  <div class="grid" id="grid"></div>
+  <div id="empty" class="empty hidden"></div>
+
+  <details class="activity" id="activity">
+    <summary data-i18n="activity.title">Atividade recente</summary>
+    <ul id="events"></ul>
+  </details>
+</main>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="Detalhes do jogo" data-i18n-aria="drawer.aria"></aside>
+<div class="toasts" id="toasts"></div>
+<div id="modalRoot"></div>
+
+<script>
+"use strict";
+const TOKEN = "{{TOKEN}}";
+
+// ───────────────────────── Idioma ─────────────────────────
+const LANG = "{{LANG}}" === "en" ? "en" : "pt";
+const LOCALE = LANG === "en" ? "en-GB" : "pt-PT";
+const I18N = {
+ "pt": {
+  "hdr.syncall": "Sincronizar tudo",
+  "hdr.add": "+ Adicionar jogos",
+  "hdr.settings": "Config",
+  "hdr.settings.aria": "Definições",
+  "search.ph": "Procurar jogo…",
+  "search.aria": "Procurar jogo",
+  "activity.title": "Atividade recente",
+  "activity.none": "Sem atividade ainda.",
+  "drawer.aria": "Detalhes do jogo",
+  "ago.now": "agora mesmo",
+  "ago.min": "há {n} min",
+  "ago.hour": "há {n} h",
+  "ago.day": "há {n} d",
+  "plat.other": "Repacks / outros",
+  "plat.saves": "Só saves",
+  "state.running": "A jogar",
+  "state.syncing": "A sincronizar",
+  "state.conflict": "Conflito",
+  "state.error": "Erro",
+  "state.pending": "Por instalar",
+  "state.synced": "Sincronizado",
+  "state.new": "Por sincronizar",
+  "state.cloud": "Na cloud",
+  "state.untracked": "Local",
+  "filter.all": "Todos",
+  "filter.attention": "Atenção",
+  "filter.synced": "Sincronizados",
+  "filter.other": "Na cloud / local",
+  "ribbon.running": "A JOGAR",
+  "ribbon.conflict": "CONFLITO",
+  "ribbon.error": "ERRO",
+  "ribbon.pending": "INSTALAR",
+  "ribbon.cloud": "CLOUD",
+  "err.http": "Erro {status}",
+  "btn.cancel": "Cancelar",
+  "btn.close": "Fechar",
+  "btn.save": "Guardar",
+  "btn.confirm": "Confirmar",
+  "loading": "A carregar…",
+  "chip.offline": "Agente desligado",
+  "chip.connecting": "Cloud: a ligar…",
+  "chip.noclient": "Cloud por configurar",
+  "chip.nologin": "Sem sessão no OneDrive",
+  "chip.ok": "OneDrive ligado",
+  "banner.offline.title": "O agente não está a responder",
+  "banner.offline.text": "Abre o GameSaveSync outra vez (ou corre «gss agent start») e esta página volta a ligar-se sozinha.",
+  "banner.client.title": "Liga ao OneDrive para sincronizar entre PCs",
+  "banner.client.text": "Os backups locais já funcionam. Para sincronizar, regista a app (grátis) em entra.microsoft.com e cola aqui o «ID da Aplicação (cliente)». O README explica o passo a passo.",
+  "banner.client.ph": "ID da aplicação (00000000-0000-…)",
+  "banner.client.aria": "ID da aplicação Microsoft",
+  "banner.client.saved": "ID guardado. Agora inicia sessão.",
+  "login.title": "Inicia sessão na tua conta Microsoft",
+  "login.explain": "Precisamos de acesso a uma pasta privada no teu OneDrive (não vemos o resto dos teus ficheiros).",
+  "login.failed": "Falhou: {error}",
+  "login.button": "Iniciar sessão",
+  "login.code": "Usar código (outro dispositivo)",
+  "login.waiting": "A aguardar…",
+  "login.browser": "A aguardar que concluas o login no browser…",
+  "login.device": "Abre {uri} (no telemóvel ou noutro PC) e escreve o código:",
+  "manifest.preparing": "A preparar a base de dados de jogos",
+  "manifest.downloading": "A descarregar…",
+  "manifest.missing": "Falta a base de dados de jogos",
+  "manifest.notyet": "Ainda não foi descarregada.",
+  "manifest.retry": "Tentar de novo",
+  "manifest.retrying": "A tentar descarregar…",
+  "empty.title": "Ainda não há jogos",
+  "empty.text": "Vamos analisar este PC, encontrar os jogos instalados (Steam, GOG, Epic e repacks) e ver quais já têm saves. Depois escolhes quais guardar.",
+  "empty.scan": "Analisar este PC",
+  "empty.nogames": "Nenhum jogo aqui",
+  "empty.filter": "Experimenta outro filtro ou outra pesquisa.",
+  "drawer.conflict.text": "Jogaste nas duas máquinas sem sincronizar. Nada foi apagado: escolhe que versão queres manter. A outra fica guardada nas versões abaixo.",
+  "drawer.keeplocal": "Manter os saves deste PC",
+  "drawer.usecloud": "Usar os da cloud",
+  "fact.last": "Último backup",
+  "fact.madeon": "Feito em",
+  "fact.size": "Tamanho",
+  "fact.versions": "Versões",
+  "act.sync": "Sincronizar agora",
+  "act.backup": "Fazer backup",
+  "act.bring": "Trazer para este PC",
+  "act.track": "Acompanhar este jogo",
+  "act.untrack": "Parar de acompanhar",
+  "toast.backup.created": "Backup criado.",
+  "toast.backup.unchanged": "Sem alterações desde o último backup.",
+  "toast.backup.nothing": "Sem saves para guardar.",
+  "toast.tracked": "Jogo marcado.",
+  "toast.untracked": "Jogo removido do acompanhamento.",
+  "untrack.title": "Parar de acompanhar?",
+  "untrack.text": "O jogo deixa de ser sincronizado neste PC. Os backups já feitos não são apagados.",
+  "path.notfound": "! não encontrado: ",
+  "versions.title": "Versões guardadas",
+  "versions.none": "Ainda não há versões neste PC.",
+  "versions.safety": "segurança",
+  "snap.sub": "{machine} · {items} ficheiro(s) · {size}",
+  "act.restore": "Restaurar",
+  "restore.title": "Restaurar esta versão?",
+  "restore.text": "Os saves atuais de «{name}» são substituídos pela versão de {when}. Antes disso guardamos uma cópia de segurança dos atuais.",
+  "restore.cancelled": "Restauro cancelado.",
+  "restore.done": "{n} item(ns) restaurado(s).",
+  "conflict.title": "Resolver conflito",
+  "conflict.local": "Os saves deste PC passam a ser a versão oficial e vão para a cloud. A versão da cloud fica guardada no histórico.",
+  "conflict.cloud": "Os saves da cloud substituem os deste PC. Guardamos antes uma cópia de segurança dos atuais.",
+  "add.title": "Adicionar jogos",
+  "add.intro": "Jogos instalados neste PC que já têm saves. Escolhe os que queres guardar.",
+  "add.scanning": "A analisar este PC…",
+  "add.deep.scanning": "A fazer uma análise profunda…",
+  "add.failed": "Falhou: {error}",
+  "add.empty": "Não encontrei jogos com saves. Se os tens numa pasta própria (ex.: D:\\Games), adiciona-a com «gss config add-folder»; também podes tentar a análise profunda.",
+  "add.tracked": "já acompanhado",
+  "add.files": "{files} ficheiro(s) · {size}",
+  "sel.clear": "Limpar seleção",
+  "sel.clear.of": "Limpar seleção de {name}",
+  "sel.all": "Selecionar todos ({n})",
+  "sel.all.of": "Selecionar todos de {name} ({n})",
+  "sel.none": "Nada para selecionar aqui.",
+  "sel.hint": "{here} de {total} selecionado(s) neste separador",
+  "sel.total": "{n} selecionado(s) no total",
+  "sel.clearall": "Limpar tudo",
+  "add.go.one": "Guardar 1 jogo",
+  "add.go.many": "Guardar {n} jogos",
+  "add.deep": "Análise profunda",
+  "add.deep.tip": "Procura também saves de jogos sem instalação detetada",
+  "add.added": "{n} jogo(s) adicionado(s).",
+  "set.saved": "Definições guardadas.",
+  "set.onedrive": "OneDrive",
+  "set.signedin": "Sessão iniciada.",
+  "set.signout": "Terminar sessão",
+  "set.client.set": "(já definido — escreve para substituir)",
+  "set.client.aria": "ID da aplicação",
+  "set.covers": "Capas dos jogos",
+  "set.covers.text": "As capas de jogos da Steam aparecem sozinhas. Para jogos de outras lojas podes usar uma chave gratuita de steamgriddb.com (opcional).",
+  "set.grid.set": "(já definida — escreve para substituir)",
+  "set.grid.unset": "Chave opcional da SteamGridDB",
+  "set.grid.aria": "Chave SteamGridDB",
+  "set.windows": "Windows",
+  "set.autostart": "Iniciar com o Windows (e criar atalho no menu Iniciar)",
+  "set.autostart.na": "O arranque com o Windows liga-se a partir do gss-agent.exe (ou com «gss agent install»).",
+  "toast.auto.on.shortcut": "Vai arrancar com o Windows. Atalho criado no menu Iniciar.",
+  "toast.auto.on": "Vai arrancar com o Windows.",
+  "toast.auto.off": "Deixou de arrancar com o Windows.",
+  "set.look": "Aspeto",
+  "set.crt": "Efeito CRT (linhas de ecrã)",
+  "set.language": "Idioma",
+  "lang.auto": "Automático (idioma do Windows)",
+  "set.backups": "Backups",
+  "set.openfolder": "Abrir pasta",
+  "toast.syncall": "A sincronizar todos os jogos…"
+ },
+ "en": {
+  "hdr.syncall": "Sync all",
+  "hdr.add": "+ Add games",
+  "hdr.settings": "Settings",
+  "hdr.settings.aria": "Settings",
+  "search.ph": "Search games…",
+  "search.aria": "Search games",
+  "activity.title": "Recent activity",
+  "activity.none": "No activity yet.",
+  "drawer.aria": "Game details",
+  "ago.now": "just now",
+  "ago.min": "{n} min ago",
+  "ago.hour": "{n} h ago",
+  "ago.day": "{n} d ago",
+  "plat.other": "Repacks / other",
+  "plat.saves": "Saves only",
+  "state.running": "Playing",
+  "state.syncing": "Syncing",
+  "state.conflict": "Conflict",
+  "state.error": "Error",
+  "state.pending": "To install",
+  "state.synced": "Synced",
+  "state.new": "Not synced",
+  "state.cloud": "In the cloud",
+  "state.untracked": "Local",
+  "filter.all": "All",
+  "filter.attention": "Attention",
+  "filter.synced": "Synced",
+  "filter.other": "Cloud / local",
+  "ribbon.running": "PLAYING",
+  "ribbon.conflict": "CONFLICT",
+  "ribbon.error": "ERROR",
+  "ribbon.pending": "INSTALL",
+  "ribbon.cloud": "CLOUD",
+  "err.http": "Error {status}",
+  "btn.cancel": "Cancel",
+  "btn.close": "Close",
+  "btn.save": "Save",
+  "btn.confirm": "Confirm",
+  "loading": "Loading…",
+  "chip.offline": "Agent offline",
+  "chip.connecting": "Cloud: connecting…",
+  "chip.noclient": "Cloud not set up",
+  "chip.nologin": "Not signed in to OneDrive",
+  "chip.ok": "OneDrive connected",
+  "banner.offline.title": "The agent is not responding",
+  "banner.offline.text": "Open GameSaveSync again (or run “gss agent start”) and this page will reconnect on its own.",
+  "banner.client.title": "Connect OneDrive to sync between PCs",
+  "banner.client.text": "Local backups already work. To sync, register the app (free) at entra.microsoft.com and paste the “Application (client) ID” here. The README explains it step by step.",
+  "banner.client.ph": "Application ID (00000000-0000-…)",
+  "banner.client.aria": "Microsoft application ID",
+  "banner.client.saved": "ID saved. Now sign in.",
+  "login.title": "Sign in to your Microsoft account",
+  "login.explain": "We need access to a private folder in your OneDrive (we can't see the rest of your files).",
+  "login.failed": "Failed: {error}",
+  "login.button": "Sign in",
+  "login.code": "Use a code (another device)",
+  "login.waiting": "Waiting…",
+  "login.browser": "Waiting for you to finish signing in in the browser…",
+  "login.device": "Open {uri} (on your phone or another PC) and enter the code:",
+  "manifest.preparing": "Preparing the game database",
+  "manifest.downloading": "Downloading…",
+  "manifest.missing": "The game database is missing",
+  "manifest.notyet": "It hasn't been downloaded yet.",
+  "manifest.retry": "Try again",
+  "manifest.retrying": "Trying to download…",
+  "empty.title": "No games yet",
+  "empty.text": "Let's scan this PC, find the installed games (Steam, GOG, Epic and repacks) and see which already have saves. Then you choose which ones to back up.",
+  "empty.scan": "Scan this PC",
+  "empty.nogames": "No games here",
+  "empty.filter": "Try another filter or search.",
+  "drawer.conflict.text": "You played on both machines without syncing. Nothing was deleted: choose which version to keep. The other one stays saved in the versions below.",
+  "drawer.keeplocal": "Keep this PC's saves",
+  "drawer.usecloud": "Use the cloud's",
+  "fact.last": "Last backup",
+  "fact.madeon": "Made on",
+  "fact.size": "Size",
+  "fact.versions": "Versions",
+  "act.sync": "Sync now",
+  "act.backup": "Back up",
+  "act.bring": "Bring to this PC",
+  "act.track": "Track this game",
+  "act.untrack": "Stop tracking",
+  "toast.backup.created": "Backup created.",
+  "toast.backup.unchanged": "No changes since the last backup.",
+  "toast.backup.nothing": "No saves to back up.",
+  "toast.tracked": "Game tracked.",
+  "toast.untracked": "Game removed from tracking.",
+  "untrack.title": "Stop tracking?",
+  "untrack.text": "The game will no longer be synced on this PC. Backups already made are not deleted.",
+  "path.notfound": "! not found: ",
+  "versions.title": "Saved versions",
+  "versions.none": "There are no versions on this PC yet.",
+  "versions.safety": "safety",
+  "snap.sub": "{machine} · {items} file(s) · {size}",
+  "act.restore": "Restore",
+  "restore.title": "Restore this version?",
+  "restore.text": "The current saves of “{name}” will be replaced by the version from {when}. Before that we keep a safety copy of the current ones.",
+  "restore.cancelled": "Restore cancelled.",
+  "restore.done": "{n} item(s) restored.",
+  "conflict.title": "Resolve conflict",
+  "conflict.local": "This PC's saves become the official version and go to the cloud. The cloud version stays saved in the history.",
+  "conflict.cloud": "The cloud saves replace this PC's. We first keep a safety copy of the current ones.",
+  "add.title": "Add games",
+  "add.intro": "Games installed on this PC that already have saves. Choose the ones you want to back up.",
+  "add.scanning": "Scanning this PC…",
+  "add.deep.scanning": "Running a deep scan…",
+  "add.failed": "Failed: {error}",
+  "add.empty": "I didn't find any games with saves. If they're in their own folder (e.g. D:\\Games), add it with “gss config add-folder”; you can also try the deep scan.",
+  "add.tracked": "already tracked",
+  "add.files": "{files} file(s) · {size}",
+  "sel.clear": "Clear selection",
+  "sel.clear.of": "Clear {name} selection",
+  "sel.all": "Select all ({n})",
+  "sel.all.of": "Select all {name} ({n})",
+  "sel.none": "Nothing to select here.",
+  "sel.hint": "{here} of {total} selected in this tab",
+  "sel.total": "{n} selected in total",
+  "sel.clearall": "Clear all",
+  "add.go.one": "Save 1 game",
+  "add.go.many": "Save {n} games",
+  "add.deep": "Deep scan",
+  "add.deep.tip": "Also looks for saves of games with no detected installation",
+  "add.added": "{n} game(s) added.",
+  "set.saved": "Settings saved.",
+  "set.onedrive": "OneDrive",
+  "set.signedin": "Signed in.",
+  "set.signout": "Sign out",
+  "set.client.set": "(already set — type to replace)",
+  "set.client.aria": "Application ID",
+  "set.covers": "Game covers",
+  "set.covers.text": "Steam game covers appear on their own. For games from other stores you can use a free key from steamgriddb.com (optional).",
+  "set.grid.set": "(already set — type to replace)",
+  "set.grid.unset": "Optional SteamGridDB key",
+  "set.grid.aria": "SteamGridDB key",
+  "set.windows": "Windows",
+  "set.autostart": "Start with Windows (and create a Start menu shortcut)",
+  "set.autostart.na": "Starting with Windows is set from gss-agent.exe (or with “gss agent install”).",
+  "toast.auto.on.shortcut": "It will start with Windows. Shortcut created in the Start menu.",
+  "toast.auto.on": "It will start with Windows.",
+  "toast.auto.off": "It no longer starts with Windows.",
+  "set.look": "Appearance",
+  "set.crt": "CRT effect (scanlines)",
+  "set.language": "Language",
+  "lang.auto": "Automatic (Windows language)",
+  "set.backups": "Backups",
+  "set.openfolder": "Open folder",
+  "toast.syncall": "Syncing all games…"
+ }
+};
+
+function t(key, vars) {
+  let text = (I18N[LANG] && I18N[LANG][key]) ?? I18N.pt[key] ?? key;
+  if (vars) text = text.replace(/\{(\w+)\}/g, (_, name) => (vars[name] ?? ""));
+  return text;
+}
+
+function applyStaticTexts() {
+  document.documentElement.lang = LANG;
+  for (const el of document.querySelectorAll("[data-i18n]")) el.textContent = t(el.dataset.i18n);
+  for (const el of document.querySelectorAll("[data-i18n-ph]")) el.placeholder = t(el.dataset.i18nPh);
+  for (const el of document.querySelectorAll("[data-i18n-aria]")) el.setAttribute("aria-label", t(el.dataset.i18nAria));
+}
+
+// ───────────────────────── Utilitários ─────────────────────────
+const $ = (id) => document.getElementById(id);
+
+function h(tag, attrs, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "text") el.textContent = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false) continue;
+    el.append(c.nodeType ? c : document.createTextNode(String(c)));
+  }
+  return el;
+}
+
+async function api(path, body) {
+  const opts = body === undefined
+    ? { method: "GET" }
+    : { method: "POST", headers: { "Content-Type": "application/json", "X-GSS-Token": TOKEN }, body: JSON.stringify(body) };
+  const resp = await fetch(path, opts);
+  let data = null;
+  try { data = await resp.json(); } catch { /* sem corpo */ }
+  if (!resp.ok) throw new Error((data && data.error) || t("err.http", { status: resp.status }));
+  return data;
+}
+
+function ago(iso) {
+  if (!iso) return "—";
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 60) return t("ago.now");
+  if (s < 3600) return t("ago.min", { n: Math.floor(s / 60) });
+  if (s < 86400) return t("ago.hour", { n: Math.floor(s / 3600) });
+  if (s < 86400 * 30) return t("ago.day", { n: Math.floor(s / 86400) });
+  return new Date(iso).toLocaleDateString(LOCALE);
+}
+function when(iso) {
+  return new Date(iso).toLocaleString(LOCALE, { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+function clock(iso) { return new Date(iso).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" }); }
+function size(bytes) {
+  if (!bytes) return "—";
+  const u = ["B", "KB", "MB", "GB"]; let i = 0, v = bytes;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return (i === 0 ? v : v.toFixed(v < 10 ? 1 : 0)) + " " + u[i];
+}
+function hue(name) { let x = 0; for (const c of name) x = (x * 31 + c.charCodeAt(0)) % 360; return x; }
+function initials(name) {
+  const w = name.replace(/[^\p{L}\p{N} ]/gu, "").split(/\s+/).filter(Boolean);
+  return ((w[0] || "?")[0] + (w.length > 1 ? w[1][0] : "")).toUpperCase();
+}
+function artEl(name) {
+  // Capa: tenta a imagem; se não houver, fica o fundo colorido com as iniciais.
+  const wrap = document.createDocumentFragment();
+  const ph = h("div", { class: "ph", text: initials(name) });
+  ph.style.background = `linear-gradient(145deg, hsl(${hue(name)} 55% 38%), hsl(${(hue(name) + 50) % 360} 60% 22%))`;
+  const img = h("img", { class: "art", loading: "lazy", alt: "", src: "/art?name=" + encodeURIComponent(name) });
+  img.addEventListener("error", () => img.remove());
+  wrap.append(ph, img);
+  return wrap;
+}
+
+const PLAT = {
+  steam: { label: "Steam", short: "STEAM", cls: "steam" },
+  gog:   { label: "GOG", short: "GOG", cls: "gog" },
+  epic:  { label: "Epic Games", short: "EPIC", cls: "epic" },
+  other: { label: t("plat.other"), short: "PC", cls: "other" },
+  saves: { label: t("plat.saves"), short: "SAVES", cls: "saves" },
+};
+const PLAT_ORDER = ["steam", "gog", "epic", "other", "saves"];
+
+// "Registo" e "Pasta" são jogos instalados fora das lojas (por exemplo repacks): ficam juntos em «Repacks / outros».
+function platformOf(source) {
+  switch ((source || "").toLowerCase()) {
+    case "steam": return "steam";
+    case "gog": return "gog";
+    case "epic": return "epic";
+    case "saves": return "saves";
+    case "": return null;
+    default: return "other";
+  }
+}
+function platBadge(source) {
+  const p = platformOf(source);
+  return p ? h("span", { class: "plat " + PLAT[p].cls, text: PLAT[p].short, title: PLAT[p].label }) : null;
+}
+
+const STATE = {
+  running:   { dot: "warn", label: t("state.running") },
+  syncing:   { dot: "busy", label: t("state.syncing") },
+  conflict:  { dot: "bad",  label: t("state.conflict") },
+  error:     { dot: "bad",  label: t("state.error") },
+  pending:   { dot: "warn", label: t("state.pending") },
+  synced:    { dot: "ok",   label: t("state.synced") },
+  new:       { dot: "",     label: t("state.new") },
+  cloud:     { dot: "busy", label: t("state.cloud") },
+  untracked: { dot: "",     label: t("state.untracked") },
+};
+
+const FILTERS = [
+  { id: "all", label: t("filter.all"), test: () => true },
+  { id: "attention", label: t("filter.attention"), test: (c) => ["conflict", "error", "pending"].includes(c.state) },
+  { id: "running", label: t("state.running"), test: (c) => c.state === "running" },
+  { id: "synced", label: t("filter.synced"), test: (c) => c.state === "synced" },
+  { id: "other", label: t("filter.other"), test: (c) => ["cloud", "untracked", "new"].includes(c.state) },
+];
+
+let data = null;
+let filter = "all";
+let query = "";
+let selected = null;
+let snapshots = [];
+let offline = false;
+const cardEls = new Map();
+
+// Efeito CRT (linhas de ecrã): ligado por defeito; a preferência fica guardada neste browser.
+function crtEnabled() { try { return localStorage.getItem("gss.crt") !== "0"; } catch { return true; } }
+function setCrt(on) {
+  document.body.classList.toggle("no-crt", !on);
+  try { localStorage.setItem("gss.crt", on ? "1" : "0"); } catch { /* sem armazenamento: só vale nesta sessão */ }
+}
+setCrt(crtEnabled());
+
+// ───────────────────────── Avisos ─────────────────────────
+function toast(text, kind) {
+  const t = h("div", { class: "toast " + (kind || ""), text });
+  $("toasts").append(t);
+  setTimeout(() => t.remove(), kind === "bad" ? 7000 : 4200);
+}
+
+function confirmDialog(title, text, okLabel, danger) {
+  return new Promise((resolve) => {
+    const close = (v) => { m.remove(); resolve(v); };
+    const m = h("div", { class: "modal", onclick: (e) => { if (e.target === m) close(false); } },
+      h("div", { class: "dialog narrow", role: "dialog", "aria-modal": "true" },
+        h("h3", { text: title }), h("p", { text }),
+        h("div", { class: "footer" },
+          h("button", { class: "btn", onclick: () => close(false), text: t("btn.cancel") }),
+          h("button", { class: "btn " + (danger ? "danger" : "primary"), onclick: () => close(true), text: okLabel }))));
+    $("modalRoot").append(m);
+    m.querySelector(".btn.primary, .btn.danger").focus();
+  });
+}
+
+// ───────────────────────── Estado ─────────────────────────
+async function refresh() {
+  try {
+    data = await api("/api/state");
+    offline = false;
+  } catch (e) {
+    offline = true;
+  }
+  render();
+}
+
+function visibleCards() {
+  if (!data) return [];
+  const f = FILTERS.find((x) => x.id === filter) || FILTERS[0];
+  const q = query.trim().toLowerCase();
+  const rank = { running: 0, conflict: 1, error: 1, pending: 2, syncing: 3 };
+  return data.cards
+    .filter((c) => f.test(c) && (!q || c.name.toLowerCase().includes(q)))
+    .sort((a, b) =>
+      (rank[a.state] ?? 9) - (rank[b.state] ?? 9) ||
+      (b.lastBackupUtc || "").localeCompare(a.lastBackupUtc || "") ||
+      a.name.localeCompare(b.name));
+}
+
+function render() {
+  renderHeader();
+  renderManifestBanner();
+  renderBanners();
+  renderFilters();
+  renderGrid();
+  renderEvents();
+  if (selected) renderDrawer();
+}
+
+function renderHeader() {
+  $("chipMachine").replaceChildren(h("span", { class: "dot ok" }), h("b", { text: data ? data.machine : "—" }));
+
+  let dot = "", text = t("chip.connecting");
+  if (offline) { dot = "bad"; text = t("chip.offline"); }
+  else if (data) {
+    if (!data.cloud.hasClientId) { dot = "warn"; text = t("chip.noclient"); }
+    else if (!data.cloud.loggedIn) { dot = "warn"; text = t("chip.nologin"); }
+    else { dot = "ok"; text = t("chip.ok"); }
+  }
+  $("chipCloud").replaceChildren(h("span", { class: "dot " + dot }), text);
+  $("btnSyncAll").disabled = !(data && data.cloud.loggedIn);
+}
+
+function renderBanners() {
+  const root = $("banners");
+  const parts = [];
+
+  if (offline) {
+    parts.push(h("div", { class: "banner bad" },
+      h("div", { class: "grow" }, h("h3", { text: t("banner.offline.title") }),
+        h("p", { text: t("banner.offline.text") }))));
+  } else if (data && data.cloud) {
+    const c = data.cloud;
+    if (!c.hasClientId) {
+      // Não recriamos este bloco a cada atualização para não apagar o que o utilizador está a escrever.
+      if (!root.querySelector("#clientId")) {
+        const input = h("input", { type: "text", id: "clientId", placeholder: t("banner.client.ph"), "aria-label": t("banner.client.aria") });
+        parts.push(h("div", { class: "banner", id: "bannerClient" },
+          h("div", { class: "grow" }, h("h3", { text: t("banner.client.title") }),
+            h("p", { text: t("banner.client.text") })),
+          h("div", { class: "actions" }, input,
+            h("button", { class: "btn primary", text: t("btn.save"), onclick: async () => {
+              try { await api("/api/settings", { cloudClientId: input.value }); toast(t("banner.client.saved"), "ok"); refresh(); }
+              catch (e) { toast(e.message, "bad"); } } }))));
+      } else { return; }
+    } else if (!c.loggedIn) {
+      const l = c.login;
+      parts.push(h("div", { class: "banner" },
+        h("div", { class: "grow" }, h("h3", { text: t("login.title") }), loginText(l)),
+        h("div", { class: "actions" },
+          l.inProgress ? h("span", {}, h("span", { class: "spinner" }), t("login.waiting")) : [
+            h("button", { class: "btn primary", text: t("login.button"), onclick: () => startLogin(false) }),
+            h("button", { class: "btn", text: t("login.code"), onclick: () => startLogin(true) })])));
+    }
+  }
+
+  root.replaceChildren(...parts);
+}
+
+function loginText(l) {
+  if (!l.inProgress) {
+    return h("p", { text: l.error ? t("login.failed", { error: l.error }) : t("login.explain") });
+  }
+  // Login por código: o servidor entrega o endereço e o código em separado; o código aparece em grande.
+  if (l.deviceCode) return h("p", {}, t("login.device", { uri: l.deviceUri || "" }), h("span", { class: "code", text: l.deviceCode }));
+  return h("p", { text: t("login.browser") });
+}
+
+function renderManifestBanner() {
+  const root = $("bannersTop");
+  const m = data && data.manifest;
+  if (offline || !m || m.games > 0) { root.replaceChildren(); return; }
+
+  if (m.state === "downloading") {
+    root.replaceChildren(h("div", { class: "banner" },
+      h("div", { class: "grow" }, h("h3", { text: t("manifest.preparing") }), h("p", { text: m.message || t("manifest.downloading") })),
+      h("div", { class: "actions" }, h("span", {}, h("span", { class: "spinner" }), t("manifest.downloading")))));
+    return;
+  }
+
+  root.replaceChildren(h("div", { class: "banner bad" },
+    h("div", { class: "grow" }, h("h3", { text: t("manifest.missing") }), h("p", { text: m.message || t("manifest.notyet") })),
+    h("div", { class: "actions" }, h("button", { class: "btn primary", text: t("manifest.retry"), onclick: async () => {
+      try { await api("/api/manifest/refresh", {}); toast(t("manifest.retrying"), "ok"); setTimeout(refresh, 800); }
+      catch (e) { toast(e.message, "bad"); } } }))));
+}
+
+async function startLogin(device) {
+  try { await api("/api/cloud/login", { deviceCode: device }); refresh(); }
+  catch (e) { toast(e.message, "bad"); }
+}
+
+function renderFilters() {
+  const counts = {};
+  for (const f of FILTERS) counts[f.id] = data ? data.cards.filter(f.test).length : 0;
+
+  const root = $("filters");
+  root.replaceChildren(...FILTERS.filter((f) => f.id === "all" || counts[f.id] > 0 || f.id === filter).map((f) =>
+    h("button", { class: "filter" + (f.id === filter ? " active" : ""), onclick: () => { filter = f.id; render(); } },
+      f.label, h("span", { class: "n", text: counts[f.id] }))));
+}
+
+function renderGrid() {
+  const grid = $("grid");
+  const empty = $("empty");
+  const cards = visibleCards();
+  const total = data ? data.cards.length : 0;
+
+  grid.classList.toggle("hidden", cards.length === 0);
+  $("toolbar").classList.toggle("hidden", total === 0);
+  empty.classList.toggle("hidden", cards.length !== 0);
+
+  if (cards.length === 0 && data) {
+    if (total === 0) {
+      if (!empty.querySelector(".hero-logo")) {
+        empty.replaceChildren(
+          h("img", { class: "hero-logo", alt: "GameSaveSync", src: "/logo.png" }),
+          h("h2", { text: t("empty.title") }),
+          h("p", { text: t("empty.text") }),
+          h("div", { class: "press", text: "▶ PRESS START" }),
+          h("button", { class: "btn primary", text: t("empty.scan"), onclick: openAddDialog }));
+      }
+    } else {
+      empty.replaceChildren(h("h2", { text: t("empty.nogames") }), h("p", { text: t("empty.filter") }));
+    }
+  } else if (!data) {
+    empty.classList.remove("hidden");
+    empty.replaceChildren(h("p", {}, h("span", { class: "spinner" }), t("loading")));
+  }
+
+  // Atualização "com chave": mantém os elementos (e as imagens) em vez de os recriar a cada 3 segundos.
+  const wanted = new Set(cards.map((c) => c.name));
+  for (const [name, el] of cardEls) if (!wanted.has(name)) { el.remove(); cardEls.delete(name); }
+
+  cards.forEach((c, i) => {
+    let el = cardEls.get(c.name);
+    if (!el) { el = buildCard(c); cardEls.set(c.name, el); }
+    updateCard(el, c);
+    if (grid.children[i] !== el) grid.insertBefore(el, grid.children[i] || null);
+  });
+}
+
+function buildCard(c) {
+  const el = h("div", { class: "card", tabindex: "0", role: "button", "aria-label": c.name },
+    artEl(c.name),
+    h("div", { class: "shade" }),
+    h("div", { class: "ribbon hidden" }),
+    platBadge(c.source),
+    h("div", { class: "info" }, h("div", { class: "name", text: c.name }),
+      h("div", { class: "state" }, h("span", { class: "dot" }), h("span", { class: "t" }))));
+  const open = () => openDrawer(c.name);
+  el.addEventListener("click", open);
+  el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+  return el;
+}
+
+function updateCard(el, c) {
+  const st = STATE[c.state] || STATE.new;
+  el.className = "card st-" + c.state;
+  el.querySelector(".state .dot").className = "dot " + st.dot;
+  el.querySelector(".state .t").textContent = c.stateText || st.label;
+
+  const ribbon = el.querySelector(".ribbon");
+  const label = { running: t("ribbon.running"), conflict: t("ribbon.conflict"), error: t("ribbon.error"), pending: t("ribbon.pending"), cloud: t("ribbon.cloud") }[c.state];
+  ribbon.classList.toggle("hidden", !label);
+  ribbon.textContent = label || "";
+}
+
+function renderEvents() {
+  const ul = $("events");
+  const evs = (data && data.events) || [];
+  if (evs.length === 0) { ul.replaceChildren(h("li", { text: t("activity.none") })); return; }
+  ul.replaceChildren(...evs.map((e) => h("li", {}, h("time", { text: clock(e.atUtc) }), h("span", { text: (e.game ? e.game + ": " : "") + e.message }))));
+}
+
+// ───────────────────────── Painel de detalhes ─────────────────────────
+function openDrawer(name) {
+  selected = name;
+  snapshots = [];
+  $("scrim").classList.add("show");
+  $("drawer").classList.add("show");
+  renderDrawer();
+  loadSnapshots();
+}
+
+function closeDrawer() {
+  selected = null;
+  $("scrim").classList.remove("show");
+  $("drawer").classList.remove("show");
+}
+
+async function loadSnapshots() {
+  if (!selected) return;
+  const name = selected;
+  try {
+    const s = await api("/api/snapshots?name=" + encodeURIComponent(name));
+    if (selected === name) { snapshots = s; renderDrawer(); }
+  } catch { /* ignora */ }
+}
+
+function currentCard() { return data && data.cards.find((c) => c.name === selected); }
+
+async function run(fn) {
+  try { const r = await fn(); await refresh(); await loadSnapshots(); return r; }
+  catch (e) { toast(e.message, "bad"); }
+}
+
+function fact(k, v) { return h("div", { class: "fact" }, h("div", { class: "k", text: k }), h("div", { class: "v", text: v })); }
+
+function renderDrawer() {
+  const c = currentCard();
+  const d = $("drawer");
+  if (!c) { d.replaceChildren(); return; }
+
+  const st = STATE[c.state] || STATE.new;
+  const canCloud = data.cloud.loggedIn;
+  const blocked = c.state === "running" || c.state === "syncing";
+
+  const titlebar = h("div", { class: "titlebar" }, h("span", { text: c.name.toUpperCase() + ".SAV" }), h("div", { class: "x", role: "button", tabindex: "0", "aria-label": t("btn.close"), text: "X", onclick: closeDrawer }));
+  const hero = h("div", { class: "hero" }, artEl(c.name));
+  const body = h("div", { class: "body" });
+
+  body.append(h("h2", { text: c.name }),
+    h("div", { class: "status" }, h("span", { class: "dot " + st.dot }), c.stateText || st.label));
+
+  if (c.state === "conflict") {
+    body.append(h("div", { class: "conflict-box" },
+      h("p", { text: t("drawer.conflict.text") }),
+      h("div", { class: "row-actions", style: "margin:0" },
+        h("button", { class: "btn", text: t("drawer.keeplocal"), onclick: () => resolveConflict("local") }),
+        h("button", { class: "btn", text: t("drawer.usecloud"), onclick: () => resolveConflict("cloud") }))));
+  }
+
+  body.append(h("div", { class: "facts" },
+    fact(t("fact.last"), c.lastBackupUtc ? ago(c.lastBackupUtc) : "—"),
+    fact(t("fact.madeon"), c.lastMachine || "—"),
+    fact(t("fact.size"), size(c.totalBytes)),
+    fact(t("fact.versions"), String(c.snapshotCount))));
+
+  const actions = h("div", { class: "row-actions" });
+  if (c.tracked) {
+    actions.append(
+      h("button", { class: "btn primary", disabled: !canCloud || blocked, text: t("act.sync"), onclick: () => run(async () => {
+        const r = await api("/api/sync", { name: c.name, choice: "ask" });
+        toast(r.message, r.action === "Failed" || r.action === "Conflict" ? "bad" : "ok"); }) }),
+      h("button", { class: "btn", disabled: blocked, text: t("act.backup"), onclick: () => run(async () => {
+        const r = await api("/api/backup", { name: c.name });
+        toast(r.status === "Created" ? t("toast.backup.created") : r.status === "Unchanged" ? t("toast.backup.unchanged") : (r.error || t("toast.backup.nothing")), r.status === "Failed" ? "bad" : "ok"); }) }));
+  } else if (c.state === "cloud") {
+    actions.append(h("button", { class: "btn primary", disabled: !canCloud, text: t("act.bring"), onclick: () => run(async () => {
+      const r = await api("/api/adopt", { name: c.name });
+      toast(r.message, r.action === "Failed" || r.action === "PendingInstall" ? "bad" : "ok"); }) }));
+  } else {
+    actions.append(h("button", { class: "btn primary", text: t("act.track"), onclick: () => run(async () => {
+      await api("/api/track", { name: c.name }); toast(t("toast.tracked"), "ok"); }) }));
+  }
+  body.append(actions);
+
+  if (c.tracked) {
+    body.append(h("div", { class: "row-actions" },
+      h("button", { class: "btn small ghost danger", text: t("act.untrack"), onclick: async () => {
+        if (await confirmDialog(t("untrack.title"), t("untrack.text"), t("act.untrack"), true))
+          run(async () => { await api("/api/untrack", { name: c.name }); toast(t("toast.untracked")); closeDrawer(); }); } })));
+  }
+
+  if (c.installDir) body.append(h("div", { class: "path", text: (c.installed ? "▸ " : t("path.notfound")) + c.installDir }));
+
+  body.append(h("h4", { text: t("versions.title") }));
+  if (snapshots.length === 0) body.append(h("p", { style: "color:var(--muted)", text: t("versions.none") }));
+  for (const s of snapshots) {
+    body.append(h("div", { class: "snap" },
+      h("div", { class: "meta" },
+        h("div", { class: "when" }, when(s.createdUtc), s.reason === "pre-restore" ? h("span", { class: "tag safe", text: t("versions.safety") }) : null),
+        h("div", { class: "sub", text: t("snap.sub", { machine: s.machine, items: s.items, size: size(s.bytes) }) })),
+      h("button", { class: "btn small", disabled: blocked, text: t("act.restore"), onclick: async () => {
+        if (await confirmDialog(t("restore.title"), t("restore.text", { name: c.name, when: when(s.createdUtc) }), t("act.restore"), false))
+          run(async () => {
+            const r = await api("/api/restore", { name: c.name, snapshotId: s.id });
+            toast(r.aborted ? (r.warnings[0] || t("restore.cancelled")) : t("restore.done", { n: r.restored }), r.aborted ? "bad" : "ok"); }); } })));
+  }
+
+  d.replaceChildren(titlebar, hero, body);
+}
+
+async function resolveConflict(choice) {
+  const c = currentCard(); if (!c) return;
+  const text = choice === "local"
+    ? t("conflict.local")
+    : t("conflict.cloud");
+  if (!(await confirmDialog(t("conflict.title"), text, t("btn.confirm"), false))) return;
+  run(async () => {
+    const r = await api("/api/sync", { name: c.name, choice });
+    toast(r.message, r.action === "Failed" ? "bad" : "ok");
+  });
+}
+
+// ───────────────────────── Adicionar jogos ─────────────────────────
+function openAddDialog() {
+  const body = h("div", {});
+  const footer = h("div", { class: "footer" });
+  const m = h("div", { class: "modal", onclick: (e) => { if (e.target === m) m.remove(); } },
+    h("div", { class: "dialog", role: "dialog", "aria-modal": "true" },
+      h("h3", { text: t("add.title") }),
+      h("p", { text: t("add.intro") }),
+      body, footer));
+  $("modalRoot").append(m);
+
+  const scan = async (deep) => {
+    body.replaceChildren(h("p", {}, h("span", { class: "spinner" }), deep ? t("add.deep.scanning") : t("add.scanning")));
+    footer.replaceChildren();
+    let list;
+    try { list = await api("/api/scan", { deep }); }
+    catch (e) {
+      body.replaceChildren(h("p", { text: t("add.failed", { error: e.message }) }));
+      footer.replaceChildren(h("button", { class: "btn", text: t("btn.close"), onclick: () => m.remove() }));
+      return;
+    }
+    showCandidates(list);
+  };
+
+  const showCandidates = (list) => {
+    list.sort((a, b) => a.name.localeCompare(b.name));
+    const platOf = (x) => platformOf(x.source) || "other";
+    const chosen = new Set();            // por defeito não vem nada selecionado
+    let tab = "all";
+
+    const tabsEl = h("div", { class: "tabs", role: "tablist" });
+    const barEl = h("div", { class: "selbar" });
+    const grid = h("div", { class: "cands" });
+    const count = h("span", { style: "margin-right:auto;color:var(--muted)" });
+    const go = h("button", { class: "btn primary", text: t("btn.save") });
+
+    // Os cartões criam-se uma vez; ao mudar de separador só se mostram/escondem.
+    const els = new Map();
+    for (const x of list) {
+      const el = h("div", { class: "cand" + (x.tracked ? " done" : ""), "data-name": x.name, tabindex: "0",
+        onclick: () => { if (x.tracked) return; if (chosen.has(x.name)) chosen.delete(x.name); else chosen.add(x.name); update(); } },
+        artEl(x.name), h("div", { class: "shade" }), platBadge(x.source), h("div", { class: "check", text: "✓" }),
+        h("div", { class: "cap" }, x.name, h("small", { text: x.tracked ? t("add.tracked") : t("add.files", { files: x.files, size: size(x.bytes) }) })));
+      el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.click(); } });
+      els.set(x.name, el);
+      grid.append(el);
+    }
+
+    const inTab = (id) => list.filter((x) => id === "all" || platOf(x) === id);
+    const selectable = (id) => inTab(id).filter((x) => !x.tracked);
+
+    function toggleTab() {
+      const items = selectable(tab);
+      const allOn = items.length > 0 && items.every((x) => chosen.has(x.name));
+      for (const x of items) { if (allOn) chosen.delete(x.name); else chosen.add(x.name); }
+      update();
+    }
+
+    function update() {
+      // separadores (só os que têm jogos), com o número de selecionados
+      const tabs = [{ id: "all", label: t("filter.all") },
+        ...PLAT_ORDER.filter((g) => list.some((x) => platOf(x) === g)).map((g) => ({ id: g, label: PLAT[g].label }))];
+      tabsEl.replaceChildren(...tabs.map((t) => {
+        const items = selectable(t.id);
+        const sel = items.filter((x) => chosen.has(x.name)).length;
+        return h("button", { class: "tab" + (t.id === tab ? " active" : ""), role: "tab", "aria-selected": String(t.id === tab),
+          onclick: () => { tab = t.id; update(); } },
+          t.label, h("span", { class: "n", text: sel > 0 ? `${sel}/${items.length}` : String(items.length) }));
+      }));
+
+      // botão "selecionar todos / limpar" do separador atual
+      const items = selectable(tab);
+      const here = items.filter((x) => chosen.has(x.name)).length;
+      const allOn = items.length > 0 && here === items.length;
+      const platName = tab === "all" ? "" : PLAT[tab].label;
+      barEl.replaceChildren(
+        h("button", { class: "btn small", disabled: items.length === 0, onclick: toggleTab,
+          text: allOn ? (tab === "all" ? t("sel.clear") : t("sel.clear.of", { name: platName }))
+          : (tab === "all" ? t("sel.all", { n: items.length }) : t("sel.all.of", { name: platName, n: items.length })) }),
+        h("span", { class: "hint", text: items.length === 0 ? t("sel.none") : t("sel.hint", { here, total: items.length }) }));
+
+      for (const x of list) {
+        const el = els.get(x.name);
+        el.classList.toggle("hidden", !(tab === "all" || platOf(x) === tab));
+        el.classList.toggle("sel", chosen.has(x.name));
+      }
+
+      count.textContent = t("sel.total", { n: chosen.size });
+      go.disabled = chosen.size === 0;
+      go.textContent = chosen.size === 1 ? t("add.go.one") : t("add.go.many", { n: chosen.size });
+      clear.classList.toggle("hidden", chosen.size === 0);
+    }
+
+    const clear = h("button", { class: "btn small ghost", text: t("sel.clearall"), onclick: () => { chosen.clear(); update(); } });
+
+    go.addEventListener("click", async () => {
+      go.disabled = true;
+      let ok = 0;
+      for (const name of chosen) {
+        try {
+          await api("/api/track", { name });
+          // Primeiro backup logo a seguir (envia para a cloud se já houver sessão).
+          if (data.cloud.loggedIn) await api("/api/sync", { name, choice: "ask" }); else await api("/api/backup", { name });
+          ok++;
+        } catch (e) { toast(name + ": " + e.message, "bad"); }
+      }
+      m.remove();
+      toast(t("add.added", { n: ok }), "ok");
+      refresh();
+    });
+
+    body.replaceChildren(list.length === 0
+      ? h("p", { text: t("add.empty") })
+      : h("div", {}, tabsEl, barEl, grid));
+
+    footer.replaceChildren(count, clear,
+      h("button", { class: "btn ghost", text: t("add.deep"), title: t("add.deep.tip"), onclick: () => scan(true) }),
+      h("button", { class: "btn", text: t("btn.close"), onclick: () => m.remove() }), go);
+    update();
+  };
+
+  scan(false);
+}
+
+// ───────────────────────── Definições ─────────────────────────
+function openSettings() {
+  const grid = h("input", { type: "password", placeholder: data.settings.hasSteamGridKey ? t("set.grid.set") : t("set.grid.unset"), "aria-label": t("set.grid.aria") });
+  const clientId = h("input", { type: "text", placeholder: data.cloud.hasClientId ? t("set.client.set") : t("banner.client.aria"), "aria-label": t("set.client.aria") });
+
+  const langSel = h("select", { class: "select", "aria-label": t("set.language"),
+    onchange: async (e) => {
+      try { await api("/api/settings", { language: e.target.value }); location.reload(); }
+      catch (err) { toast(err.message, "bad"); }
+    } },
+    h("option", { value: "pt", text: "Português" }), h("option", { value: "en", text: "English" }),
+    h("option", { value: "auto", text: t("lang.auto") }));
+  langSel.value = (data.language && data.language.setting) || "pt";
+
+  const autoBox = h("input", { type: "checkbox", ...(data.autostart && data.autostart.enabled ? { checked: true } : {}),
+    onchange: async (e) => {
+      try {
+        const r = await api("/api/autostart", { enabled: e.target.checked });
+        toast(r.enabled ? (r.shortcut ? t("toast.auto.on.shortcut") : t("toast.auto.on")) : t("toast.auto.off"), "ok");
+        refresh();
+      } catch (err) { e.target.checked = !e.target.checked; toast(err.message, "bad"); }
+    } });
+  const crtBox = h("input", { type: "checkbox", ...(crtEnabled() ? { checked: true } : {}), onchange: (e) => setCrt(e.target.checked) });
+
+  const m = h("div", { class: "modal", onclick: (e) => { if (e.target === m) m.remove(); } },
+    h("div", { class: "dialog narrow", role: "dialog", "aria-modal": "true" },
+      h("h3", { text: t("hdr.settings.aria") }),
+      h("h4", { text: t("set.onedrive") }),
+      h("p", { text: data.cloud.loggedIn ? t("set.signedin") : (data.cloud.problem || "") }),
+      clientId,
+      data.cloud.loggedIn ? h("div", { style: "margin-top:10px" }, h("button", { class: "btn small", text: t("set.signout"), onclick: async () => { await api("/api/cloud/logout", {}); m.remove(); refresh(); } })) : null,
+      h("h4", { text: t("set.covers") }),
+      h("p", { text: t("set.covers.text") }),
+      grid,
+      h("h4", { text: t("set.language") }),
+      langSel,
+      h("h4", { text: t("set.windows") }),
+      data.autostart && data.autostart.supported
+        ? h("label", { class: "check-row" }, autoBox, t("set.autostart"))
+        : h("p", { text: t("set.autostart.na") }),
+      h("h4", { text: t("set.look") }),
+      h("label", { class: "check-row" }, crtBox, t("set.crt")),
+      h("h4", { text: t("set.backups") }),
+      h("p", { text: data.settings.backupRoot }),
+      h("button", { class: "btn small", text: t("set.openfolder"), onclick: () => api("/api/open-backups", {}) }),
+      h("div", { class: "footer" },
+        h("button", { class: "btn", text: t("btn.close"), onclick: () => m.remove() }),
+        h("button", { class: "btn primary", text: t("btn.save"), onclick: async () => {
+          try {
+            const body = {};
+            if (clientId.value.trim()) body.cloudClientId = clientId.value.trim();
+            if (grid.value.trim()) body.steamGridDbKey = grid.value.trim();
+            if (Object.keys(body).length) await api("/api/settings", body);
+            m.remove(); toast(t("set.saved"), "ok"); refresh();
+          } catch (e) { toast(e.message, "bad"); } } }))));
+  $("modalRoot").append(m);
+}
+
+// ───────────────────────── Ligações ─────────────────────────
+applyStaticTexts();
+$("btnAdd").addEventListener("click", openAddDialog);
+$("btnSettings").addEventListener("click", () => { if (data) openSettings(); });
+$("btnSyncAll").addEventListener("click", async () => {
+  try { await api("/api/sync-all", {}); toast(t("toast.syncall"), "ok"); setTimeout(refresh, 800); }
+  catch (e) { toast(e.message, "bad"); }
+});
+$("scrim").addEventListener("click", closeDrawer);
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const m = $("modalRoot").lastElementChild;
+  if (m) m.remove(); else closeDrawer();
+});
+$("search").addEventListener("input", (e) => { query = e.target.value; renderGrid(); });
+
+refresh();
+setInterval(() => { if (!document.hidden) refresh(); }, 3000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+</script>
+</body>
+</html>

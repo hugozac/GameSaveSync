@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using GameSaveSync.Core.Util;
 
 namespace GameSaveSync.Core.Cloud;
 
@@ -82,7 +83,7 @@ public sealed class MicrosoftAuth
         var finished = await Task.WhenAny(contextTask, Task.Delay(TimeSpan.FromMinutes(5), ct)).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
         if (finished != contextTask)
-            throw new AuthException("Tempo esgotado à espera do login no browser.");
+            throw new AuthException(Loc.T("auth.timeout"));
 
         var context = await contextTask.ConfigureAwait(false);
         var query = context.Request.QueryString;
@@ -94,9 +95,9 @@ public sealed class MicrosoftAuth
         await RespondAsync(context, ok).ConfigureAwait(false);
 
         if (error is not null)
-            throw new AuthException($"Login recusado: {query["error_description"] ?? error}", error);
+            throw new AuthException(Loc.T("auth.denied", query["error_description"] ?? error), error);
         if (code is null || returnedState != state)
-            throw new AuthException("Resposta de login inválida.");
+            throw new AuthException(Loc.T("auth.invalid"));
 
         return await RequestTokenAsync(new Dictionary<string, string>
         {
@@ -111,7 +112,12 @@ public sealed class MicrosoftAuth
 
     // ───────────── Fluxo por código (dispositivos sem teclado/browser à mão) ─────────────
 
-    public async Task<AuthTokens> LoginDeviceCodeAsync(Action<string> showMessage, CancellationToken ct = default)
+    /// <summary>Versão com mensagem de texto pronta a mostrar (usada pela linha de comandos).</summary>
+    public Task<AuthTokens> LoginDeviceCodeAsync(Action<string> showMessage, CancellationToken ct = default) =>
+        LoginDeviceCodeAsync((uri, code) => showMessage(Loc.T("auth.devicecode", uri, code)), ct);
+
+    /// <summary>Versão estruturada: entrega o endereço e o código separados (a interface mostra o código em grande).</summary>
+    public async Task<AuthTokens> LoginDeviceCodeAsync(Action<string, string> onCode, CancellationToken ct = default)
     {
         using var content = new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -130,7 +136,7 @@ public sealed class MicrosoftAuth
         var interval = root.TryGetProperty("interval", out var i) ? i.GetInt32() : 5;
         var expires = root.TryGetProperty("expires_in", out var e) ? e.GetInt32() : 900;
 
-        showMessage($"Abre {uri} (no telemóvel ou noutro PC) e escreve o código: {userCode}");
+        onCode(uri, userCode);
 
         var deadline = DateTime.UtcNow.AddSeconds(expires);
         while (DateTime.UtcNow < deadline)
@@ -156,7 +162,7 @@ public sealed class MicrosoftAuth
             }
         }
 
-        throw new AuthException("O código expirou. Tenta de novo.");
+        throw new AuthException(Loc.T("auth.expired"));
     }
 
     // ───────────── Renovação ─────────────
@@ -200,19 +206,19 @@ public sealed class MicrosoftAuth
             var desc = doc.RootElement.TryGetProperty("error_description", out var d) ? d.GetString() : null;
             // A descrição da Microsoft é multilinha (trace id, etc.): só interessa a primeira linha.
             var firstLine = desc?.Split('\n')[0].Trim();
-            return new AuthException(firstLine ?? code ?? $"Erro {(int)status}", code);
+            return new AuthException(firstLine ?? code ?? Loc.T("auth.error", (int)status), code);
         }
         catch (JsonException)
         {
-            return new AuthException($"Erro {(int)status} no servidor de login.");
+            return new AuthException(Loc.T("auth.servererror", (int)status));
         }
     }
 
     private static async Task RespondAsync(HttpListenerContext context, bool ok)
     {
-        var html = ok
-            ? "<html><body style='font-family:sans-serif;text-align:center;margin-top:20vh'><h2>Sessão iniciada ✔</h2><p>Já podes fechar esta janela e voltar ao GameSaveSync.</p></body></html>"
-            : "<html><body style='font-family:sans-serif;text-align:center;margin-top:20vh'><h2>Não foi possível iniciar sessão</h2><p>Volta ao GameSaveSync para ver o motivo.</p></body></html>";
+        var title = Loc.T(ok ? "auth.page.ok.title" : "auth.page.fail.title");
+        var text = Loc.T(ok ? "auth.page.ok.text" : "auth.page.fail.text");
+        var html = $"<html><head><meta charset='utf-8'></head><body style='font-family:sans-serif;text-align:center;margin-top:20vh'><h2>{title}</h2><p>{text}</p></body></html>";
         var bytes = Encoding.UTF8.GetBytes(html);
         context.Response.ContentType = "text/html; charset=utf-8";
         context.Response.ContentLength64 = bytes.Length;

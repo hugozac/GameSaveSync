@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using GameSaveSync.Core.Util;
 
 namespace GameSaveSync.Core.Cloud;
 
@@ -65,7 +66,7 @@ public sealed class TokenStore
         private static extern IntPtr LocalFree(IntPtr hMem);
 
         public static byte[] Protect(byte[] data) =>
-            Transform(data, protect: true) ?? throw new IOException("Não foi possível cifrar o token (DPAPI).");
+            Transform(data, protect: true) ?? throw new IOException(Loc.T("token.dpapi"));
 
         public static byte[]? Unprotect(byte[] data) => Transform(data, protect: false);
 

@@ -5,6 +5,8 @@ using GameSaveSync.Core.Auto;
 using GameSaveSync.Core.Backup;
 using GameSaveSync.Core.Cloud;
 using GameSaveSync.Core.Config;
+using GameSaveSync.Core.Detection;
+using GameSaveSync.Core.Ui;
 using GameSaveSync.Core.Library;
 using GameSaveSync.Core.Manifest;
 using GameSaveSync.Core.Matching;
@@ -237,6 +239,7 @@ internal sealed class CliApp
                 Name = g.Name,
                 InstallDir = g.Installed?.InstallDir,
                 StoreRoot = g.Installed?.StoreRoot,
+                Source = g.Installed?.Source ?? "Saves",
                 Exclude = _settings.TrackedGames.TryGetValue(g.Name, out var old) ? old.Exclude : new List<string>(),
             };
             toBackup.Add(g);
@@ -320,6 +323,7 @@ internal sealed class CliApp
             Name = g.Name,
             InstallDir = g.Installed?.InstallDir,
             StoreRoot = g.Installed?.StoreRoot,
+                Source = g.Installed?.Source ?? "Saves",
             Exclude = _settings.TrackedGames.TryGetValue(g.Name, out var old) ? old.Exclude : new List<string>(),
         };
         SaveSettings();
@@ -791,30 +795,6 @@ internal sealed class CliApp
             WorkingDirectory = Path.GetDirectoryName(exe)!,
         });
 
-    private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string RunValueName = "GameSaveSync";
-
-    [SupportedOSPlatform("windows")]
-    private static void SetAutostart(string exe)
-    {
-        using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(RunKeyPath);
-        key.SetValue(RunValueName, $"\"{exe}\"");
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static void RemoveAutostart()
-    {
-        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
-        key?.DeleteValue(RunValueName, throwOnMissingValue: false);
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static bool HasAutostart()
-    {
-        using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(RunKeyPath);
-        return key?.GetValue(RunValueName) is string;
-    }
-
     private bool StopAgentAndWait()
     {
         if (!AgentHost.IsRunning(_paths)) return true;
@@ -839,8 +819,13 @@ internal sealed class CliApp
                 if (exe is null) { Ui.Error("Não encontrei o gss-agent.exe ao lado do gss.exe (ver README, secção Agente)."); return 1; }
                 if (!OperatingSystem.IsWindows()) { Ui.Error("O arranque com o Windows só existe no Windows."); return 1; }
 
-                SetAutostart(exe);
+                AgentInstaller.SetAutostart(exe, true);
                 Ui.Ok("O agente vai arrancar sempre que iniciares sessão no Windows.");
+
+                if (AgentInstaller.TryCreateShortcut(exe))
+                    Ui.Ok("Atalho «GameSaveSync» criado no menu Iniciar (abre a interface).");
+                else
+                    Ui.Dim("Não consegui criar o atalho no menu Iniciar; podes abrir a interface com: gss ui");
 
                 if (!AgentHost.IsRunning(_paths))
                 {
@@ -849,13 +834,17 @@ internal sealed class CliApp
                 }
                 if (string.IsNullOrWhiteSpace(_settings.CloudClientId))
                     Ui.Warn("Falta configurar a cloud (gss config cloud-client-id e gss cloud login); o agente espera por isso.");
-                Ui.Dim("Vê o estado com: gss agent status");
+                Ui.Dim("Abre a interface com: gss ui (ou pelo atalho do menu Iniciar). Estado: gss agent status");
                 return 0;
             }
 
             case "uninstall":
             {
-                if (OperatingSystem.IsWindows()) RemoveAutostart();
+                if (OperatingSystem.IsWindows())
+                {
+                    AgentInstaller.SetAutostart(null, false);
+                    AgentInstaller.RemoveShortcut();
+                }
                 var stopped = StopAgentAndWait();
                 Ui.Ok(stopped ? "Agente removido do arranque e parado." : "Removido do arranque; o agente ainda não parou (tenta: gss agent stop).");
                 return 0;
@@ -892,7 +881,7 @@ internal sealed class CliApp
                 var running = AgentHost.IsRunning(_paths);
                 Ui.Line($"Agente:        {(running ? "a correr" : "parado")}", running ? ConsoleColor.Green : ConsoleColor.Yellow);
                 if (OperatingSystem.IsWindows())
-                    Ui.Line($"Arranca com o Windows:  {(HasAutostart() ? "sim" : "não (gss agent install)")}");
+                    Ui.Line($"Arranca com o Windows:  {(AgentInstaller.IsAutostartEnabled() ? "sim" : "não (gss agent install)")}");
 
                 var st = AgentStatus.TryLoad(_paths);
                 if (st is null) { Ui.Dim("Ainda não há estado registado."); return 0; }
@@ -916,6 +905,88 @@ internal sealed class CliApp
         }
     }
 
+
+    // ───────────────────────── Interface ─────────────────────────
+
+    private string? RunningUiUrl() =>
+        AgentHost.IsRunning(_paths) ? AgentStatus.TryLoad(_paths)?.UiUrl : null;
+
+    private async Task<string?> WaitForUiUrlAsync(int seconds)
+    {
+        for (var i = 0; i < seconds * 5; i++)
+        {
+            if (RunningUiUrl() is { } url) return url;
+            await Task.Delay(200);
+        }
+        return null;
+    }
+
+    public async Task<int> UiAsync()
+    {
+        var url = RunningUiUrl();
+
+        if (url is null)
+        {
+            var exe = AgentExePath();
+            if (exe is not null)
+            {
+                Ui.Line("A iniciar o agente em segundo plano…", ConsoleColor.Gray);
+                StartAgentProcess(exe);
+                url = await WaitForUiUrlAsync(15);
+            }
+            else
+            {
+                // Sem o gss-agent.exe ao lado: corre o agente nesta janela enquanto a interface estiver aberta.
+                Ui.Warn("Não encontrei o gss-agent.exe; o agente corre nesta janela (Ctrl+C para parar).");
+                using var cts = new CancellationTokenSource();
+                Console.CancelKeyPress += (_, e) => { e.Cancel = true; cts.Cancel(); };
+
+                var host = AgentHost.RunAsync(_paths, new ConsoleAgentLog(), cts.Token);
+                url = await WaitForUiUrlAsync(15);
+                if (url is not null) UiLauncher.OpenAppWindow(url);
+                return await host;
+            }
+        }
+
+        if (url is null)
+        {
+            Ui.Error("Não consegui abrir a interface. Vê o registo com: gss agent log");
+            return 1;
+        }
+
+        UiLauncher.OpenAppWindow(url);
+        Ui.Ok($"Interface aberta ({url}).");
+        return 0;
+    }
+
+    // ───────────────────────── Diagnóstico da deteção ─────────────────────────
+
+    public int Detect(Args args)
+    {
+        var text = string.Join(' ', args.Positional);
+        var extra = args.GetAll("folder").Where(Directory.Exists).ToList();
+        var added = extra.Where(f => !_settings.ExtraGameFolders.Contains(f, StringComparer.OrdinalIgnoreCase)).ToList();
+        _settings.ExtraGameFolders.AddRange(added);
+
+        List<GameSaveSync.Core.Detection.InstalledGame> games;
+        try { games = GameDetectionService.CreateDefault(_settings).DetectAll(); }
+        finally { foreach (var f in added) _settings.ExtraGameFolders.Remove(f); }
+
+        if (text.Length > 0)
+            games = games.Where(g => g.Name.Contains(text, StringComparison.OrdinalIgnoreCase) ||
+                                     (g.InstallDir?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false)).ToList();
+
+        Ui.Title($"Programas detetados ({games.Count})");
+        foreach (var g in games)
+            Ui.Line($"  {g.Source,-8} {Ui.Cut(g.Name, 38),-38}  {g.InstallDir}");
+
+        Ui.Line();
+        Ui.Dim(string.Join(" · ", games.GroupBy(g => g.Source).OrderBy(x => x.Key).Select(x => $"{x.Key}: {x.Count()}")));
+        if (games.Count == 0)
+            Ui.Dim("Nada encontrado. Se os jogos estão numa pasta própria: gss config add-folder <pasta>");
+        return 0;
+    }
+
     // ───────────────────────── Configuração ─────────────────────────
 
     public int Config(Args args)
@@ -931,6 +1002,7 @@ internal sealed class CliApp
                 Ui.Line($"Versões por jogo:  {_settings.MaxSnapshotsPerGame}");
                 Ui.Line($"Pastas extra:      {(_settings.ExtraGameFolders.Count == 0 ? "(nenhuma)" : string.Join("; ", _settings.ExtraGameFolders))}");
                 Ui.Line($"Jogos marcados:    {_settings.TrackedGames.Count}");
+                Ui.Line($"Língua interface:  {_settings.Language}");
                 Ui.Line($"ID app Microsoft:  {(string.IsNullOrWhiteSpace(_settings.CloudClientId) ? "(não definido)" : _settings.CloudClientId)}");
                 foreach (var t in _settings.TrackedGames.Values.Where(t => t.Exclude.Count > 0))
                     Ui.Line($"  exclusões de {t.Name}: {string.Join(", ", t.Exclude)}");
@@ -971,6 +1043,14 @@ internal sealed class CliApp
                 _settings.CloudClientId = clientGuid.ToString();
                 SaveSettings();
                 Ui.Ok("ID da aplicação guardado. Agora corre: gss cloud login");
+                return 0;
+
+            case "language":
+                if (rest.Count != 1 || !GameSaveSync.Core.Util.Loc.IsValidSetting(rest[0]))
+                { Ui.Error("Uso: gss config language <pt|en|auto>"); return 1; }
+                _settings.Language = rest[0];
+                SaveSettings();
+                Ui.Ok($"Língua da interface: {rest[0]} (a linha de comandos continua em português).");
                 return 0;
 
             case "max-snapshots":

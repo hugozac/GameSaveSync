@@ -286,9 +286,113 @@ try
     Check("jogo com saves reconhecido pela pasta", lib.WithSaves.Any(x => x.Name == "Test Game"));
     Check("pasta desconhecida listada como não reconhecida", lib.Unmatched.Any(x => x.Name == "Programa Desconhecido"));
 
+    // ───────────── Idioma ─────────────
+    Console.WriteLine("Idioma (pt/en)");
+    var placeholders = new System.Text.RegularExpressions.Regex(@"\{(\d+)\}");
+    var badKeys = new List<string>();
+    foreach (var (key, (ptText, enText)) in GameSaveSync.Core.Util.Loc.All)
+    {
+        var a = placeholders.Matches(ptText).Select(m => m.Value).OrderBy(x => x).ToList();
+        var b = placeholders.Matches(enText).Select(m => m.Value).OrderBy(x => x).ToList();
+        if (string.IsNullOrWhiteSpace(ptText) || string.IsNullOrWhiteSpace(enText) || !a.SequenceEqual(b)) badKeys.Add(key);
+    }
+    Check("todas as mensagens existem em pt e en, com os mesmos marcadores {0}, {1}…", badKeys.Count == 0, string.Join(", ", badKeys));
+    var untranslated = GameSaveSync.Core.Util.Loc.All.Count(kv => kv.Value.Pt == kv.Value.En);
+    Check("quase todas as mensagens estão mesmo traduzidas", untranslated <= 3, $"iguais={untranslated}");
+    Check("chave desconhecida devolve a própria chave (nunca rebenta)", GameSaveSync.Core.Util.Loc.T("nao.existe") == "nao.existe");
+    Check("'auto' segue a língua do sistema e valores estranhos caem no português",
+        GameSaveSync.Core.Util.Loc.Effective("auto") is "pt" or "en" && GameSaveSync.Core.Util.Loc.Effective("xx") == "pt" && GameSaveSync.Core.Util.Loc.Effective("en") == "en");
+    Check("definições válidas", GameSaveSync.Core.Util.Loc.IsValidSetting("pt") && GameSaveSync.Core.Util.Loc.IsValidSetting("en") &&
+        GameSaveSync.Core.Util.Loc.IsValidSetting("auto") && !GameSaveSync.Core.Util.Loc.IsValidSetting("fr"));
+    GameSaveSync.Core.Util.Loc.Language = "en";
+    Check("mensagem em inglês com argumentos", GameSaveSync.Core.Util.Loc.T("ago.min", 5) == "5 min ago");
+    GameSaveSync.Core.Util.Loc.Language = "pt";
+    Check("mensagem em português com argumentos", GameSaveSync.Core.Util.Loc.T("ago.min", 5) == "há 5 min");
+
+    // ───────────── Deteção Epic ─────────────
+    Console.WriteLine("Deteção da Epic Games");
+    var epicRoot = Path.Combine(root, "epic");
+    var manifests = Path.Combine(epicRoot, "Manifests");
+    Directory.CreateDirectory(manifests);
+    var gameA = Path.Combine(epicRoot, "Games", "AlanWake2");
+    var gameB = Path.Combine(epicRoot, "Games", "Control");
+    var gameDlc = Path.Combine(epicRoot, "Games", "SoloDlc");
+    var gameOnlyInDat = Path.Combine(epicRoot, "Games", "Hades");
+    foreach (var d in new[] { gameA, gameB, gameDlc, gameOnlyInDat }) Directory.CreateDirectory(d);
+
+    string J(string path) => path.Replace("\\", "\\\\");          // escapa "\" para JSON
+    File.WriteAllText(Path.Combine(manifests, "A.item"),
+        "{\"DisplayName\":\"Alan Wake 2\",\"AppName\":\"Kiwi\",\"MainGameAppName\":\"Kiwi\",\"InstallLocation\":\"" + J(gameA) + "\"}");
+    // A Epic também escreve caminhos com "/" e o launcher pode deixar um separador no fim.
+    File.WriteAllText(Path.Combine(manifests, "B.item"),
+        "{\"DisplayName\":\"Control\",\"InstallLocation\":\"" + gameB.Replace('\\', '/') + "/\"}");
+    File.WriteAllText(Path.Combine(manifests, "C.item"),     // DLC: partilha a pasta mas não é o jogo
+        "{\"DisplayName\":\"Alan Wake 2 Soundtrack\",\"AppName\":\"Dlc\",\"MainGameAppName\":\"Kiwi\",\"InstallLocation\":\"" + J(gameA) + "\"}");
+    File.WriteAllText(Path.Combine(manifests, "D.item"),     // instalação por acabar
+        "{\"DisplayName\":\"Meio Instalado\",\"bIsIncompleteInstall\":true,\"InstallLocation\":\"" + J(gameDlc) + "\"}");
+    File.WriteAllText(Path.Combine(manifests, "E.item"), "isto não é json");
+
+    var dat = Path.Combine(epicRoot, "LauncherInstalled.dat");
+    File.WriteAllText(dat, "{\"InstallationList\":[{\"InstallLocation\":\"" + J(gameOnlyInDat) + "\",\"AppName\":\"Hades\"}," +
+        "{\"InstallLocation\":\"" + J(gameA) + "\",\"AppName\":\"Kiwi\"},{\"InstallLocation\":\"" + J(Path.Combine(epicRoot, "naoexiste")) + "\"}]}");
+
+    var epic = new EpicDetector(new[] { manifests }, dat).Detect().ToList();
+    Check("Epic: lê os manifestos .item", epic.Any(g => g.Name == "Alan Wake 2" && g.Source == "Epic"));
+    Check("Epic: caminhos com '/' e separador final são normalizados", epic.Any(g => g.Name == "Control" && g.InstallDir == gameB));
+    Check("Epic: extras (DLC) não aparecem como jogos", !epic.Any(g => g.Name.Contains("Soundtrack")));
+    Check("Epic: instalações incompletas são ignoradas", !epic.Any(g => g.Name == "Meio Instalado"));
+    Check("Epic: ficheiro inválido não estraga a deteção", epic.Count >= 2);
+    Check("Epic: LauncherInstalled.dat apanha o que falta nos manifestos", epic.Any(g => g.InstallDir == gameOnlyInDat && g.Name == "Hades"));
+    Check("Epic: sem duplicados entre manifesto e LauncherInstalled", epic.Count(g => g.InstallDir == gameA) == 1);
+    Check("Epic: pastas que já não existem são ignoradas", !epic.Any(g => g.InstallDir!.EndsWith("naoexiste")));
+
+    // O mesmo jogo encontrado por duas vias fica como Epic (e não como "repack").
+    var viaRegistry = new InstalledGame("Alan Wake 2", gameA, "Registo");
+    var epicMerged = GameDetectionService.Merge(new[] { viaRegistry, epic.First(g => g.InstallDir == gameA) });
+    Check("Epic + Registo no mesmo sítio: fica Epic", epicMerged.Count == 1 && epicMerged[0].Source == "Epic");
+
+    // Marcador .egstore: um jogo da Epic que só foi encontrado por registo/pasta continua a ser reconhecido como Epic.
+    var egOnly = Path.Combine(epicRoot, "Games", "Marcado");
+    Directory.CreateDirectory(Path.Combine(egOnly, ".egstore"));
+    var plain = Path.Combine(epicRoot, "Games", "Normal");
+    Directory.CreateDirectory(plain);
+    var marked = GameDetectionService.ApplyMarkers(new List<InstalledGame>
+    {
+        new("Marcado", egOnly, "Pasta"),
+        new("Normal", plain, "Registo"),
+        new("Da Steam", egOnly, "Steam"),
+    });
+    Check("pasta com .egstore é reconhecida como Epic", marked[0].Source == "Epic");
+    Check("pasta sem .egstore continua como estava", marked[1].Source == "Registo");
+    Check("jogos de outras lojas não são alterados", marked[2].Source == "Steam");
+
+    // Mesmo jogo encontrado em duas instalações com os mesmos saves: vence a origem mais fiável.
+    var dupGame = new ManifestGame { Name = "Jogo Duplicado", Files = { new ManifestFileRule { Path = "<winDocuments>/Dup/saves", Save = true } } };
+    var dupDb = new ManifestDatabase(new ManifestCache { Games = { dupGame } });
+    var dupFolders = new KnownFolders
+    {
+        Home = Path.Combine(epicRoot, "home"), AppData = Path.Combine(epicRoot, "home", "AppData"), LocalAppData = Path.Combine(epicRoot, "home", "Local"),
+        LocalAppDataLow = Path.Combine(epicRoot, "home", "Low"), Documents = Path.Combine(epicRoot, "home", "Documents"),
+        Public = Path.Combine(epicRoot, "pub"), ProgramData = Path.Combine(epicRoot, "pd"), WinDir = "", UserName = "t",
+    };
+    Directory.CreateDirectory(Path.Combine(dupFolders.Documents, "Dup", "saves"));
+    File.WriteAllText(Path.Combine(dupFolders.Documents, "Dup", "saves", "a.sav"), "x");
+    var dupDirA = Path.Combine(epicRoot, "Games", "Dup1"); var dupDirB = Path.Combine(epicRoot, "Games", "Dup2");
+    Directory.CreateDirectory(dupDirA); Directory.CreateDirectory(dupDirB);
+    for (var attempt = 0; attempt < 6; attempt++)   // o resultado não pode depender da ordem de processamento
+    {
+        var order = attempt % 2 == 0
+            ? new[] { new InstalledGame("Jogo Duplicado", dupDirA, "Registo"), new InstalledGame("Jogo Duplicado", dupDirB, "Epic") }
+            : new[] { new InstalledGame("Jogo Duplicado", dupDirB, "Epic"), new InstalledGame("Jogo Duplicado", dupDirA, "Registo") };
+        var dupScan = new LibraryScanner(dupDb, new UserSettings(), new GameDetectionService(new IGameDetector[] { new FixedDetector(order) }), dupFolders).Scan();
+        Check($"duas instalações do mesmo jogo: ganha a Epic (tentativa {attempt + 1})",
+            dupScan.WithSaves.Count == 1 && dupScan.WithSaves[0].Installed?.Source == "Epic");
+    }
+
     // ───────────── Cloud ─────────────
     await GameSaveSync.SmokeTests.CloudTests.RunAsync(Check, root);
     await GameSaveSync.SmokeTests.AutoSyncTests.RunAsync(Check, root);
+    await GameSaveSync.SmokeTests.UiTests.RunAsync(Check, root);
 }
 finally
 {
@@ -298,3 +402,11 @@ finally
 Console.WriteLine();
 Console.WriteLine(failures == 0 ? $"Tudo OK ({checks} verificações)." : $"{failures} de {checks} verificações falharam.");
 return failures == 0 ? 0 : 1;
+
+internal sealed class FixedDetector : IGameDetector
+{
+    private readonly IEnumerable<InstalledGame> _games;
+    public FixedDetector(IEnumerable<InstalledGame> games) => _games = games;
+    public string Name => "fixo";
+    public IEnumerable<InstalledGame> Detect() => _games;
+}

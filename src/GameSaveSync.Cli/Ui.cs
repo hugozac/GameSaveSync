@@ -96,6 +96,8 @@ internal static class Ui
         Line("  scan [--deep] [--all]          Lista jogos e saves encontrados (--deep: procura também jogos");
         Line("                                 sem instalação detetada; --all: mostra também sem saves/desconhecidos)");
         Line("          [--folder <pasta>]     Pasta extra com jogos (ex.: D:\\Games); pode repetir-se");
+        Line("  detect [texto]                 Mostra tudo o que foi detetado neste PC e de onde (Steam, GOG, Epic, Registo, Pasta);");
+        Line("                                 útil quando um jogo aparece na plataforma errada");
         Line("  search <texto>                 Procura um jogo no manifesto");
         Line("  map <nome detetado> <nome>     Liga manualmente um programa detetado a um jogo do manifesto");
         Line("  track <texto>                  Passa a incluir um jogo nos backups");
@@ -110,6 +112,7 @@ internal static class Ui
         Line("  sync [texto] [--keep-local|--keep-cloud]");
         Line("                                 Sincroniza com a cloud: envia saves novos, traz os da outra máquina");
         Line("                                 e deteta conflitos (nunca sobrescreve sem avisar)");
+        Line("  ui                             Abre a interface (biblioteca de jogos com capas) numa janela própria");
         Line("  watch                          Sincronização automática nesta janela (Ctrl+C para parar)");
         Line("  agent install                  Instala o agente em segundo plano: arranca com o Windows, sem janela,");
         Line("                                 e sincroniza ao abrir/fechar jogos e de 5 em 5 minutos");
@@ -120,6 +123,7 @@ internal static class Ui
         Line("  config backup-root <pasta>     Define a pasta dos backups");
         Line("  config add-folder <pasta>      Adiciona uma pasta de jogos a analisar");
         Line("  config exclude <jogo> <glob>   Exclui ficheiros (ex.: \"*.log\" ou \"Config/**\") dos backups de um jogo");
+        Line("  config language <pt|en|auto>   Língua da interface gráfica, do ícone da bandeja e das notificações");
         Line("  config max-snapshots <n>       Número de versões a manter por jogo (por defeito 10)");
         Line();
         Dim("Dados em %LOCALAPPDATA%\\GameSaveSync (ou GSS_DATA_DIR).");

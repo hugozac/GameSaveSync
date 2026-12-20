@@ -3,6 +3,7 @@
     <!-- WinExe: no Windows corre sem janela de consola (arranca escondido com o Windows). -->
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
+    <ApplicationIcon>..\..\assets\gss.ico</ApplicationIcon>
     <RootNamespace>GameSaveSync.Agent</RootNamespace>
     <AssemblyName>gss-agent</AssemblyName>
   </PropertyGroup>

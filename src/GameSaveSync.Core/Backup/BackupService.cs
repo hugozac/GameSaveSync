@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using GameSaveSync.Core.Saves;
+using GameSaveSync.Core.Util;
 
 namespace GameSaveSync.Core.Backup;
 
@@ -102,7 +103,7 @@ public sealed class BackupService
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        warnings.Add($"Não foi possível ler '{f.RelativePath}': {ex.Message}");
+                        warnings.Add(Loc.T("backup.unreadable", f.RelativePath, ex.Message));
                     }
                 }
 
@@ -112,7 +113,7 @@ public sealed class BackupService
                     var json = RegistrySnapshot.DumpToJson(key);
                     if (json is null)
                     {
-                        warnings.Add($"Chave de registo ignorada: {key}");
+                        warnings.Add(Loc.T("backup.registry.skipped", key));
                         continue;
                     }
 

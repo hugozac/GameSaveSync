@@ -4,6 +4,8 @@ using GameSaveSync.Core.Cloud;
 using GameSaveSync.Core.Config;
 using GameSaveSync.Core.Manifest;
 using GameSaveSync.Core.Paths;
+using GameSaveSync.Core.Ui;
+using GameSaveSync.Core.Util;
 
 namespace GameSaveSync.Core.Auto;
 
@@ -54,6 +56,8 @@ public sealed class AgentStatus
     public DateTime StartedUtc { get; set; }
     public DateTime UpdatedUtc { get; set; }
     public DateTime? LastSyncActivityUtc { get; set; }
+    /// <summary>Endereço da interface (ex.: http://localhost:47625/), quando o servidor local está ativo.</summary>
+    public string? UiUrl { get; set; }
     public string? LastWarning { get; set; }
     public List<string> RunningGames { get; set; } = new();
     public Dictionary<string, GameStatus> Games { get; set; } = new();
@@ -75,6 +79,16 @@ public sealed class AgentStatus
 /// O agente em segundo plano: liga o motor de sincronização automática ao OneDrive e às definições do utilizador.
 /// Usado tanto por "gss watch" (consola) como pelo gss-agent.exe (sem janela, arranca com o Windows).
 /// </summary>
+public sealed class AgentHostOptions
+{
+    /// <summary>Porta da interface: 0 = qualquer livre; negativo = sem interface.</summary>
+    public int UiPort { get; init; } = UiServer.DefaultPort;
+    /// <summary>Mostra o ícone na bandeja do Windows (com menu e notificações).</summary>
+    public bool ShowTray { get; init; }
+    /// <summary>Descarrega e mantém em dia a base de dados de jogos (desligar só em testes).</summary>
+    public bool AutoManifest { get; init; } = true;
+}
+
 public static class AgentHost
 {
     public static string LockPath(AppPaths paths) => Path.Combine(paths.DataDir, "agent.lock");
@@ -101,9 +115,11 @@ public static class AgentHost
 
     /// <returns>0 = parou normalmente; 3 = já havia um agente a correr.</returns>
     public static async Task<int> RunAsync(AppPaths paths, IAgentLog log, CancellationToken externalCt,
-        AutoSyncOptions? options = null, IProcessMonitor? monitor = null, HttpClient? http = null)
+        AutoSyncOptions? options = null, IProcessMonitor? monitor = null, HttpClient? http = null,
+        AgentHostOptions? hostOptions = null)
     {
         Directory.CreateDirectory(paths.DataDir);
+        Loc.Apply(new SettingsStore(paths).Load().Language);
 
         FileStream instanceLock;
         try
@@ -113,7 +129,7 @@ public static class AgentHost
         }
         catch (IOException)
         {
-            log.Write("INFO", "Já existe um agente a correr.");
+            log.Write("INFO", Loc.T("agent.already"));
             return 3;
         }
 
@@ -142,7 +158,7 @@ public static class AgentHost
 
             try
             {
-                return await RunCoreAsync(paths, log, cts.Token, options, monitor, http).ConfigureAwait(false);
+                return await RunCoreAsync(paths, log, cts.Token, options, monitor, http, hostOptions ?? new AgentHostOptions()).ConfigureAwait(false);
             }
             finally
             {
@@ -153,12 +169,12 @@ public static class AgentHost
     }
 
     private static async Task<int> RunCoreAsync(AppPaths paths, IAgentLog log, CancellationToken ct,
-        AutoSyncOptions? options, IProcessMonitor? monitor, HttpClient? http)
+        AutoSyncOptions? options, IProcessMonitor? monitor, HttpClient? http, AgentHostOptions hostOptions)
     {
         var settingsStore = new SettingsStore(paths);
         var ownHttp = http is null;
         http ??= new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("GameSaveSync-Agent/0.3");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("GameSaveSync-Agent/0.4");
 
         var status = new AgentStatus
         {
@@ -182,31 +198,15 @@ public static class AgentHost
             catch (UnauthorizedAccessException) { }
         }
 
+        UiServer? ui = null;
+        ITrayIcon? tray = null;
+        var notifiedConflicts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            // Espera até haver ID da aplicação e sessão iniciada (o utilizador pode configurar com o agente já a correr).
-            OneDriveStore? store = null;
-            while (store is null && !ct.IsCancellationRequested)
-            {
-                var settings = settingsStore.Load();
-                if (string.IsNullOrWhiteSpace(settings.CloudClientId))
-                    Waiting("Falta o ID da aplicação Microsoft (gss config cloud-client-id).");
-                else
-                {
-                    var auth = new MicrosoftAuth(http, settings.CloudClientId!);
-                    var session = new OneDriveSession(auth, TokenStore.ForDataDir(paths.DataDir));
-                    if (session.IsLoggedIn) store = new OneDriveStore(http, session);
-                    else Waiting("Sem sessão iniciada (gss cloud login).");
-                }
-
-                if (store is null) await Task.Delay(TimeSpan.FromSeconds(30), ct).ConfigureAwait(false);
-            }
-
-            if (store is null) return 0;
+            var cloud = new CloudAccess(paths, settingsStore, http);
 
             ManifestDatabase? db = null;
             DateTime dbStamp = default;
-
             ManifestDatabase? LoadDb()
             {
                 var stamp = File.Exists(paths.ManifestCacheFile) ? File.GetLastWriteTimeUtc(paths.ManifestCacheFile) : default;
@@ -218,49 +218,23 @@ public static class AgentHost
                 return db;
             }
 
-            async Task<IReadOnlyList<SyncOutcome>> Runner(IReadOnlyCollection<string> games, CancellationToken token)
+            AutoSyncEngine? engine = null;
+            var games = new GameService(paths, settingsStore, LoadDb, () => cloud.Store, () => cloud.Problem,
+                () => engine?.RunningGames ?? Array.Empty<string>());
+            // A base de dados de jogos descarrega-se sozinha (uma máquina nova só precisa do gss-agent.exe).
+            ManifestKeeper? keeper = null;
+            if (hostOptions.AutoManifest)
             {
-                var manifest = LoadDb();
-                if (manifest is null)
-                    throw new CloudException("Ainda não há manifesto de jogos (corre: gss manifest update).");
-
-                var results = new List<SyncOutcome>();
-                foreach (var name in games)
-                {
-                    token.ThrowIfCancellationRequested();
-
-                    // Configuração sempre fresca: o utilizador pode ter marcado/desmarcado jogos entretanto.
-                    var settings = settingsStore.Load();
-                    if (!settings.TrackedGames.TryGetValue(name, out var tracked) || !tracked.Enabled) continue;
-
-                    var game = manifest.FindByName(name);
-                    if (game is null) continue;
-
-                    var manager = new SaveManager(paths, settings, Environment.MachineName);
-                    var sync = new CloudSyncService(store, manager, settings);
-                    var ctx = new ResolveContext { InstallDir = tracked.InstallDir, StoreRoot = tracked.StoreRoot };
-
-                    var outcome = await sync.SyncGameAsync(game, ctx, tracked, ConflictChoice.Ask, token).ConfigureAwait(false);
-                    results.Add(outcome);
-
-                    // Grava só o estado deste jogo, sem pisar o que a CLI tenha alterado entretanto.
-                    if (settings.SyncBases.TryGetValue(name, out var state))
-                        settingsStore.Update(s => s.SyncBases[name] = state);
-                }
-                return results;
+                keeper = new ManifestKeeper(paths, http, games.ManifestState, log);
+                games.RefreshManifestRequested = keeper.RefreshNow;
+                _ = Task.Run(() => keeper.RunAsync(ct), ct);
+            }
+            else
+            {
+                games.ManifestState.State = File.Exists(paths.ManifestCacheFile) ? "ok" : "idle";
             }
 
-            AutoSyncEngine? engine = null;
-            engine = new AutoSyncEngine(
-                () => settingsStore.Load().TrackedGames.Values.ToList(),
-                monitor ?? new SystemProcessMonitor(),
-                Runner,
-                e => OnEvent(e),
-                options);
-
-            log.Write("INFO", $"Agente iniciado (PID {Environment.ProcessId}).");
-            SaveStatus();
-            await engine.RunAsync(ct).ConfigureAwait(false);
+            var art = new ArtService(Path.Combine(paths.DataDir, "art"), http, () => settingsStore.Load().SteamGridDbApiKey);
 
             void OnEvent(AgentEvent e)
             {
@@ -271,6 +245,8 @@ public static class AgentHost
                     _ => "INFO",
                 };
                 log.Write(level, e.Game is null ? e.Message : $"{e.Game}: {e.Message}");
+                games.AddEvent(e);
+                NotifyUser(e);
 
                 if (e.Game is not null && e.Kind != AgentEventKind.Started)
                 {
@@ -283,14 +259,66 @@ public static class AgentHost
                 SaveStatus();
             }
 
-            return 0;
-
-            void Waiting(string why)
+            void NotifyUser(AgentEvent e)
             {
-                status.LastWarning = why;
-                SaveStatus();
-                log.Write("AVISO", why + " A aguardar…");
+                if (e.Game is null || tray is null) return;
+
+                if (e.Kind == AgentEventKind.Warning && e.Message.StartsWith("[Conflict]", StringComparison.Ordinal))
+                {
+                    // O motor repete este aviso a cada ronda: só avisamos uma vez por conflito.
+                    if (notifiedConflicts.Add(e.Game))
+                        tray.Notify(Loc.T("notify.conflict.title"), Loc.T("notify.conflict.text", e.Game), warning: true);
+                }
+                else if (e.Kind == AgentEventKind.SyncResult)
+                {
+                    notifiedConflicts.Remove(e.Game);
+                    if (e.Message.StartsWith("[Restored]", StringComparison.Ordinal))
+                        tray.Notify(Loc.T("notify.restored.title"), Loc.T("notify.restored.text", e.Game));
+                }
             }
+
+            engine = new AutoSyncEngine(
+                () => settingsStore.Load().TrackedGames.Values.ToList(),
+                monitor ?? new SystemProcessMonitor(),
+                (names, token) => games.SyncAsync(names, ConflictChoice.Ask, token),
+                OnEvent,
+                options);
+
+            if (hostOptions.UiPort >= 0)
+            {
+                ui = UiServer.TryStart(hostOptions.UiPort, games, cloud, art, settingsStore, paths, engine.RequestSync);
+                status.UiUrl = ui?.Url;
+                log.Write(ui is null ? "AVISO" : "INFO",
+                    ui is null ? Loc.T("agent.ui.failed") : Loc.T("agent.ui.at", ui.Url));
+            }
+
+            if (hostOptions.ShowTray)
+            {
+                tray = Tray.TryStart(
+                    onOpen: () =>
+                    {
+                        var url = ui?.Url ?? AgentStatus.TryLoad(paths)?.UiUrl;
+                        if (url is not null) UiLauncher.OpenAppWindow(url);
+                    },
+                    onSyncNow: () => engine?.RequestSync(),
+                    onQuit: () => RequestStop(paths),
+                    labels: () => (Loc.T("tray.open"), Loc.T("tray.sync"), Loc.T("tray.quit")),
+                    log: m => log.Write("AVISO", m));
+                if (tray is not null) log.Write("INFO", Loc.T("tray.active"));
+            }
+
+            // Se a cloud ainda não está pronta, isso aparece no estado e na interface; o utilizador pode resolver
+            // pela interface sem reiniciar o agente.
+            if (cloud.Problem is { } problem)
+            {
+                status.LastWarning = problem;
+                log.Write("AVISO", problem);
+            }
+
+            log.Write("INFO", Loc.T("agent.started", Environment.ProcessId));
+            SaveStatus();
+            await engine.RunAsync(ct).ConfigureAwait(false);
+            return 0;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -298,10 +326,13 @@ public static class AgentHost
         }
         finally
         {
+            tray?.Dispose();
+            ui?.Dispose();
             status.RunningGames.Clear();
             status.Pid = 0;
+            status.UiUrl = null;
             SaveStatus();
-            log.Write("INFO", "Agente parado.");
+            log.Write("INFO", Loc.T("agent.stopped"));
             if (ownHttp) http.Dispose();
         }
     }

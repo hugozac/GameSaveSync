@@ -5,6 +5,15 @@
     <AssemblyName>GameSaveSync.Core</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Ui\Web\index.html" LogicalName="index.html" />
+    <EmbeddedResource Include="..\..\assets\icon-256.png" LogicalName="icon.png" />
+    <EmbeddedResource Include="..\..\assets\favicon.ico" LogicalName="favicon.ico" />
+    <EmbeddedResource Include="..\..\assets\logo.png" LogicalName="logo.png" />
+    <EmbeddedResource Include="..\..\assets\emblem.png" LogicalName="emblem.png" />
+    <EmbeddedResource Include="..\..\assets\fonts\press-start-2p.woff2" LogicalName="fonts/press-start-2p.woff2" />
+    <EmbeddedResource Include="..\..\assets\fonts\vt323.woff2" LogicalName="fonts/vt323.woff2" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="GameSaveSync.SmokeTests" />
   </ItemGroup>
   <ItemGroup>

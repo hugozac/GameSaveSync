@@ -11,7 +11,7 @@ public sealed record InstalledGame(string Name, string? InstallDir, string Sourc
     public string? StoreRoot { get; init; }
 
     /// <summary>Prioridade ao juntar duplicados (maior = mais fiável).</summary>
-    internal int Priority => Source switch
+    public int Priority => Source switch
     {
         "Steam" => 5,
         "GOG" => 4,
@@ -61,7 +61,28 @@ public sealed class GameDetectionService
                 // Um detetor com problemas não deve impedir os outros.
             }
         }
-        return Merge(all);
+        return ApplyMarkers(Merge(all));
+    }
+
+    /// <summary>
+    /// Jogos encontrados como "Registo" ou "Pasta" que na verdade são da Epic: a Epic cria sempre a pasta ".egstore"
+    /// dentro do jogo. Assim o rótulo está certo mesmo que o launcher não tenha listado o jogo.
+    /// </summary>
+    internal static List<InstalledGame> ApplyMarkers(List<InstalledGame> games)
+    {
+        for (var i = 0; i < games.Count; i++)
+        {
+            var g = games[i];
+            if (g.Source is not ("Registo" or "Pasta") || string.IsNullOrEmpty(g.InstallDir)) continue;
+
+            try
+            {
+                if (Directory.Exists(Path.Combine(g.InstallDir, ".egstore")))
+                    games[i] = g with { Source = "Epic" };
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { }
+        }
+        return games;
     }
 
     internal static List<InstalledGame> Merge(IEnumerable<InstalledGame> games)

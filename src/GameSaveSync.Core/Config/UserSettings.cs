@@ -1,4 +1,5 @@
 using System.Text.Json;
+using GameSaveSync.Core.Util;
 
 namespace GameSaveSync.Core.Config;
 
@@ -11,6 +12,8 @@ public sealed class TrackedGame
     /// <summary>Raiz da loja (ex.: pasta do Steam), usada pelo placeholder &lt;root&gt;.</summary>
     public string? StoreRoot { get; set; }
     public bool Enabled { get; set; } = true;
+    /// <summary>De onde veio o jogo ao ser marcado: Steam, GOG, Epic, Registo, Pasta ou Saves (só se encontraram saves).</summary>
+    public string? Source { get; set; }
     /// <summary>Padrões glob a excluir (ex.: "*.log", "Config/**").</summary>
     public List<string> Exclude { get; set; } = new();
 }
@@ -34,6 +37,10 @@ public sealed class UserSettings
     public string MachineId { get; set; } = "";
     /// <summary>ID da aplicação registada no portal Azure (Microsoft Entra) para o login OneDrive.</summary>
     public string? CloudClientId { get; set; }
+    /// <summary>Língua da interface: "pt" (por defeito), "en" ou "auto" (a do Windows).</summary>
+    public string Language { get; set; } = "pt";
+    /// <summary>Chave (gratuita) da SteamGridDB para capas de jogos que não existem na Steam. Opcional.</summary>
+    public string? SteamGridDbApiKey { get; set; }
     /// <summary>Nome do jogo -> último estado sincronizado nesta máquina.</summary>
     public Dictionary<string, SyncBase> SyncBases { get; set; } = new();
 

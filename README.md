@@ -1,4 +1,8 @@
+<p align="center"><img src="docs/logo.png" alt="GameSaveSync — cloud gaming saves" width="320"></p>
+
 # GameSaveSync
+
+🇬🇧 [English version](README.en.md)
 
 Gestor de **saves de jogos** para Windows, pensado para quem joga em mais do que um PC
 (por exemplo um PC fixo e uma consola portátil como a ROG Ally) e tem jogos **fora da Steam**
@@ -16,10 +20,10 @@ Gestor de **saves de jogos** para Windows, pensado para quem joga em mais do que
 | 1. Núcleo local | ✅ Validado | Deteção de jogos, procura de saves, backup e restauro (linha de comandos `gss`) |
 | 2. Cloud | ✅ Validado (OneDrive) | Login com conta Microsoft e sincronização entre máquinas (`gss cloud login`, `gss sync`) |
 | 3. Sincronização automática | 🚧 Em teste | Agente em segundo plano (`gss-agent`): deteta quando abres/fechas jogos e sincroniza sozinho |
-| 4. Interface | ⏳ Por fazer | Biblioteca com capas, estado dos jogos, ícone na bandeja e notificações |
+| 4. Interface | 🚧 Em teste | Biblioteca com capas, estado dos jogos, resolução de conflitos e restauro de versões (`gss ui`), ícone na bandeja e notificações |
 | 5. Polimento | ⏳ Por fazer | Google Drive, instalador com atualizações automáticas, mais jogos reconhecidos |
 
-Ainda **não há interface gráfica**; tudo se faz na linha de comandos (`gss`) ou pelo agente em segundo plano. A fase 1 (backup/restauro local) foi validada entre um PC fixo e uma ROG Ally;
+Há uma interface gráfica (fase 4, em teste), a linha de comandos (`gss`) e o agente em segundo plano. A fase 1 (backup/restauro local) foi validada entre um PC fixo e uma ROG Ally;
 a sincronização direta com o OneDrive (fase 2) também foi validada em Windows real, entre as mesmas duas
 máquinas: jogar, gravar, fechar o jogo, `gss sync` numa e na outra.
 
@@ -146,10 +150,76 @@ da sessão o agente avisa de conflito em vez de perder progresso.
 
 O agente é leve: verifica os processos de 3 em 3 segundos e só lê os ficheiros de save quando a data ou o tamanho mudam.
 
+## Interface
+
+![GameSaveSync](docs/screenshot.png)
+
+*(Exemplo com dados fictícios e capas de exemplo.)*
+
+```powershell
+gss ui                    # abre a interface numa janela própria (arranca o agente se for preciso)
+```
+
+`gss agent install` cria também o atalho **GameSaveSync** no menu Iniciar (abre a interface sem janela de consola).
+
+- **Biblioteca com capas**: uma capa por jogo, com o estado (a jogar, a sincronizar, sincronizado, conflito, erro…).
+  As capas dos jogos da Steam vêm da CDN pública da Steam; para jogos de outras lojas podes configurar uma chave
+  gratuita da [SteamGridDB](https://www.steamgriddb.com). As imagens ficam em cache local.
+- **Painel do jogo**: último backup, versões guardadas, **sincronizar**, **fazer backup**, **restaurar uma versão**
+  (guarda antes uma cópia de segurança) e **resolver conflitos** com dois botões.
+- **Adicionar jogos**: analisa o PC e mostra os jogos com saves, **separados por plataforma** (Steam, GOG, Epic, repacks/outros,
+  só saves). Nada vem pré-selecionado: cada separador tem um botão **Selecionar todos / Limpar seleção**, os separadores mostram
+  quantos há marcados e cada capa tem um indicador da plataforma.
+
+![Adicionar jogos](docs/add-games.png)
+- **Primeiro arranque**: guia-te para colar o ID da aplicação Microsoft e iniciar sessão (inclusive com código,
+  para a Ally), sem tocar na linha de comandos.
+- **Tema retro** inspirado no logo: azul-marinho, rosa, roxo e ciano em néon, grelha em perspetiva no fundo, bordas pixeladas e
+  fontes de PC antigo (Press Start 2P nos títulos e botões, VT323 no texto), todas embutidas na app (funciona sem internet).
+  O efeito de linhas de ecrã (CRT) pode ser desligado em **Config**, e respeita a preferência do Windows por menos animações.
+- **Português ou inglês**: em **Config › Idioma** escolhes Português, English ou Automático (a língua do Windows). Vale para a
+  interface, o ícone da bandeja e as notificações; a linha de comandos (`gss`) continua em português. Também se muda com
+  `gss config language <pt|en|auto>`.
+- Adapta-se a ecrãs pequenos (ROG Ally) e funciona com rato, toque e teclado.
+
+Como funciona: o agente serve a página em `http://localhost:47625/` (só neste PC; se a porta estiver ocupada, usa outra) e
+`gss ui` abre-a em modo "aplicação" com o Edge ou o Chrome (sem barra de endereço). Só aceita pedidos feitos para
+`localhost`, e qualquer ação exige um token aleatório que só a própria página conhece, para que nenhum site aberto no
+browser consiga mandar a app fazer nada.
+
+### Ícone e bandeja do sistema
+
+O ícone da app (disquete) aparece no `gss.exe`, no `gss-agent.exe`, no atalho do menu Iniciar e na janela da interface.
+Quando o agente corre em segundo plano (`gss-agent.exe`) fica também um **ícone na bandeja do Windows** (junto ao relógio):
+
+- clicar abre a interface; botão direito: **Abrir GameSaveSync**, **Sincronizar agora**, **Sair**;
+- o Windows mostra uma notificação quando há um **conflito** de saves ou quando um save mais recente é trazido da cloud.
+
+O ícone da bandeja ainda não foi validado em Windows real: se não aparecer, o agente continua a funcionar
+(`gss agent log` diz porquê).
+
+## Instalar noutra máquina (ex.: ROG Ally)
+
+Uma máquina nova só precisa do **`gss-agent.exe`** (o `gss.exe` é opcional, para a linha de comandos):
+
+1. **.NET 8 Runtime.** Os executáveis publicados com `--self-contained false` (os de ~1,3 MB) precisam dele instalado:
+   `winget install Microsoft.DotNet.Runtime.8` (escolhe «.NET Runtime», x64). Para não instalares nada, publica com
+   `--self-contained true` (ficheiros de ~70 MB).
+2. Copia o `gss-agent.exe` para uma pasta fixa (ex.: `C:\GameSaveSync`) e abre-o. Se o Windows avisar «O Windows protegeu o
+   seu PC» (acontece com ficheiros copiados de outro PC e sem assinatura), escolhe **Mais informações › Executar mesmo assim**,
+   ou em Propriedades do ficheiro marca **Desbloquear**.
+3. Aparece o ícone na bandeja: **clica nele** para abrir a interface (ou corre `gss-agent.exe --ui`).
+4. A base de dados de jogos **descarrega-se sozinha** na primeira vez (uns 18 MB; a interface mostra o progresso).
+5. Na interface: cola o **ID da aplicação Microsoft** (o mesmo do outro PC) e inicia sessão (na Ally, usa **«Usar código»**).
+6. Os jogos guardados na outra máquina aparecem como **«Na cloud»**: abre cada um e carrega em **«Trazer para este PC»**
+   (o jogo tem de estar instalado; a app encontra a pasta sozinha).
+7. Em **Config**, liga **«Iniciar com o Windows»** (cria também o atalho no menu Iniciar).
+
 ## Estrutura
 
 ```
-src/GameSaveSync.Core    Biblioteca: manifesto, deteção, resolução de caminhos, scan, backup/restauro
+src/GameSaveSync.Core    Biblioteca: manifesto, deteção, caminhos, scan, backup/restauro, cloud, agente e servidor da interface
+                         (a página está em src/GameSaveSync.Core/Ui/Web/index.html)
 src/GameSaveSync.Cli     Aplicação de linha de comandos (gss)
 src/GameSaveSync.Agent   Agente em segundo plano, sem janela (gss-agent)
 tests/GameSaveSync.SmokeTests   Testes automáticos sem dependências (dotnet run)
@@ -166,11 +236,22 @@ dotnet run --project tests/GameSaveSync.SmokeTests -c Release
 
 Cobrem normalização de nomes, matching, globs, importação do manifesto, backup, deteção de alterações,
 restauro entre "duas máquinas", proteção contra caminhos maliciosos, a lógica de sincronização
-(envio, restauro, conflitos, retenção) com uma cloud simulada, os pedidos ao OneDrive/login com HTTP simulado, e o motor de sincronização automática (jogo aberto/fechado,
-suspensão, falhas de rede, instância única).
+(envio, restauro, conflitos, retenção) com uma cloud simulada, os pedidos ao OneDrive/login com HTTP simulado, o motor de sincronização automática (jogo aberto/fechado,
+suspensão, falhas de rede, instância única) e a API da interface (segurança dos pedidos, capas, backup/sincronização/restauro).
 Validado em Windows real com um jogo fora da Steam (repack): backup no PC fixo e restauro numa ROG Ally,
 com o progresso intacto. O backup de chaves de registo **ainda não foi validado em Windows real**:
 reporta qualquer problema nas issues.
+
+## Plataformas e deteção
+
+A plataforma de cada jogo (Steam, GOG, Epic, repacks/outros) vem de onde ele foi encontrado:
+
+- **Steam**: bibliotecas do Steam (`appmanifest_*.acf`). **GOG**: registo do GOG. **Epic**: manifestos do launcher
+  (`...\Epic\EpicGamesLauncher\Data\Manifests`), o `LauncherInstalled.dat` e, como reforço, a pasta `.egstore` que a Epic
+  cria dentro de cada jogo.
+- **Repacks / outros**: o que aparece no «Adicionar ou remover programas» do Windows ou nas pastas que indicares.
+
+Se um jogo aparecer na plataforma errada, `gss detect <nome>` mostra tudo o que foi detetado e a origem de cada um.
 
 ## Limitações conhecidas
 
@@ -188,3 +269,5 @@ reporta qualquer problema nas issues.
   [PCGamingWiki](https://www.pcgamingwiki.com/). O manifesto é descarregado em tempo de execução e
   **não** é distribuído neste repositório; consulta as licenças originais antes de redistribuir.
 - YAML: [YamlDotNet](https://github.com/aaubry/YamlDotNet) (MIT).
+- Fontes: [Press Start 2P](https://fonts.google.com/specimen/Press+Start+2P) e [VT323](https://fonts.google.com/specimen/VT323),
+  licença SIL Open Font License 1.1 (textos em `assets/fonts/`).

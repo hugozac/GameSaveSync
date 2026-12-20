@@ -1,5 +1,6 @@
 using GameSaveSync.Core.Cloud;
 using GameSaveSync.Core.Config;
+using GameSaveSync.Core.Util;
 
 namespace GameSaveSync.Core.Auto;
 
@@ -48,6 +49,8 @@ public sealed class AutoSyncEngine
     private readonly HashSet<string> _running = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTime> _pendingExit = new(StringComparer.OrdinalIgnoreCase);
     private int _failures;
+    private volatile bool _syncRequested;
+    private volatile IReadOnlyCollection<string> _runningSnapshot = Array.Empty<string>();
 
     public AutoSyncEngine(Func<IReadOnlyList<TrackedGame>> getTracked, IProcessMonitor monitor, SyncRunner runner,
         Action<AgentEvent> emit, AutoSyncOptions? options = null)
@@ -59,8 +62,11 @@ public sealed class AutoSyncEngine
         _options = options ?? new AutoSyncOptions();
     }
 
-    /// <summary>Jogos abertos neste momento (para mostrar no estado).</summary>
-    public IReadOnlyCollection<string> RunningGames => _running.ToList();
+    /// <summary>Jogos abertos neste momento (cópia segura para ser lida por outras threads).</summary>
+    public IReadOnlyCollection<string> RunningGames => _runningSnapshot;
+
+    /// <summary>Pede uma sincronização geral logo que possível (ex.: depois de iniciar sessão ou a pedido do utilizador).</summary>
+    public void RequestSync() => _syncRequested = true;
 
     public async Task RunAsync(CancellationToken ct)
     {
@@ -68,7 +74,7 @@ public sealed class AutoSyncEngine
         var nextIdleSync = now + _options.StartupDelay;
         var lastTick = now;
 
-        Emit(AgentEventKind.Started, null, "Sincronização automática iniciada.");
+        Emit(AgentEventKind.Started, null, Loc.T("engine.started"));
 
         try
         {
@@ -83,17 +89,18 @@ public sealed class AutoSyncEngine
                 foreach (var game in runningNow.Where(g => !_running.Contains(g)).ToList())
                 {
                     _pendingExit.Remove(game); // voltou a abrir antes de acabarmos de esperar
-                    Emit(AgentEventKind.GameStarted, game, $"{game} abriu: a sincronização deste jogo fica em pausa.");
+                    Emit(AgentEventKind.GameStarted, game, Loc.T("engine.gamestarted", game));
                 }
 
                 foreach (var game in _running.Where(g => !runningNow.Contains(g)).ToList())
                 {
                     _pendingExit[game] = now + _options.ExitSettleDelay;
-                    Emit(AgentEventKind.GameExited, game, $"{game} fechou: a enviar os saves dentro de instantes.");
+                    Emit(AgentEventKind.GameExited, game, Loc.T("engine.gameexited", game));
                 }
 
                 _running.Clear();
                 foreach (var g in runningNow) _running.Add(g);
+                _runningSnapshot = _running.ToArray();
 
                 // 2. Jogos que fecharam há tempo suficiente.
                 var due = _pendingExit.Where(kv => kv.Value <= now && !_running.Contains(kv.Key))
@@ -107,7 +114,13 @@ public sealed class AutoSyncEngine
                 // 3. O relógio saltou (suspensão/hibernação): vale a pena sincronizar já.
                 if (now - lastTick > _options.ResumeGap)
                 {
-                    Emit(AgentEventKind.Info, null, "O PC acordou: a sincronizar.");
+                    Emit(AgentEventKind.Info, null, Loc.T("engine.resumed"));
+                    nextIdleSync = now;
+                }
+
+                if (_syncRequested)
+                {
+                    _syncRequested = false;
                     nextIdleSync = now;
                 }
 
@@ -131,7 +144,7 @@ public sealed class AutoSyncEngine
             // Paragem pedida: normal.
         }
 
-        Emit(AgentEventKind.Stopped, null, "Sincronização automática parada.");
+        Emit(AgentEventKind.Stopped, null, Loc.T("engine.stopped"));
     }
 
     private TimeSpan Backoff()
@@ -166,7 +179,7 @@ public sealed class AutoSyncEngine
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             Emit(AgentEventKind.Warning, null,
-                $"Não foi possível sincronizar ({ex.Message}). Nova tentativa mais tarde.");
+                Loc.T("engine.failed", ex.Message));
             return false;
         }
     }

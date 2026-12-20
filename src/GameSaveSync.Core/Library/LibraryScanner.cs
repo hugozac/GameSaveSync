@@ -97,7 +97,7 @@ public sealed class LibraryScanner
             (saves.HasSaves ? found : noSaves).Add(detected);
         });
 
-        // Se o mesmo jogo do manifesto foi ligado a várias instalações, mantém a que tem mais saves.
+        // Se o mesmo jogo do manifesto foi ligado a várias instalações, mantém a que tem mais saves (e, a igualdade, a origem mais fiável).
         foreach (var g in Dedupe(found)) result.WithSaves.Add(g);
         foreach (var g in Dedupe(noSaves).Where(g => !result.WithSaves.Any(w => w.Name == g.Name)))
             result.WithoutSaves.Add(g);
@@ -131,5 +131,9 @@ public sealed class LibraryScanner
 
     private static IEnumerable<DetectedGame> Dedupe(IEnumerable<DetectedGame> games) =>
         games.GroupBy(g => g.Name, StringComparer.OrdinalIgnoreCase)
-             .Select(grp => grp.OrderByDescending(g => g.Saves.Files.Count + g.Saves.RegistryKeys.Count).First());
+             .Select(grp => grp
+                 .OrderByDescending(g => g.Saves.Files.Count + g.Saves.RegistryKeys.Count)
+                 // Empate: fica a instalação de origem mais fiável (Steam/GOG/Epic antes de "Registo"/"Pasta").
+                 .ThenByDescending(g => g.Installed?.Priority ?? 0)
+                 .First());
 }

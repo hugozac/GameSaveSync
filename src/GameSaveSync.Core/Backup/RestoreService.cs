@@ -4,6 +4,7 @@ using GameSaveSync.Core.Config;
 using GameSaveSync.Core.Manifest;
 using GameSaveSync.Core.Paths;
 using GameSaveSync.Core.Saves;
+using GameSaveSync.Core.Util;
 
 namespace GameSaveSync.Core.Backup;
 
@@ -34,8 +35,7 @@ public sealed class RestoreService
             if (string.IsNullOrEmpty(baseDir))
             {
                 result.Skipped++;
-                result.Warnings.Add($"'{f.RelativePath}': a pasta <{f.Placeholder}> não é conhecida nesta máquina " +
-                                    "(o jogo está instalado?).");
+                result.Warnings.Add(Loc.T("restore.unknownfolder", f.RelativePath, f.Placeholder));
                 continue;
             }
 
@@ -43,7 +43,7 @@ public sealed class RestoreService
             if (target is null)
             {
                 result.Skipped++;
-                result.Warnings.Add($"Caminho inseguro ignorado: {f.RelativePath}");
+                result.Warnings.Add(Loc.T("restore.unsafe", f.RelativePath));
                 continue;
             }
 
@@ -51,7 +51,7 @@ public sealed class RestoreService
             if (entry is null)
             {
                 result.Skipped++;
-                result.Warnings.Add($"Entrada em falta no backup: {f.EntryName}");
+                result.Warnings.Add(Loc.T("restore.missingentry", f.EntryName));
                 continue;
             }
 
@@ -69,7 +69,7 @@ public sealed class RestoreService
                 {
                     File.Delete(tmp);
                     result.Skipped++;
-                    result.Warnings.Add($"'{f.RelativePath}': o conteúdo no backup está corrompido (hash diferente).");
+                    result.Warnings.Add(Loc.T("restore.corrupt", f.RelativePath));
                     continue;
                 }
 
@@ -84,7 +84,7 @@ public sealed class RestoreService
             {
                 try { if (File.Exists(tmp)) File.Delete(tmp); } catch (IOException) { }
                 result.Skipped++;
-                result.Warnings.Add($"'{f.RelativePath}': {ex.Message} (o jogo está a correr?)");
+                result.Warnings.Add(Loc.T("restore.ioerror", f.RelativePath, ex.Message));
             }
         }
 
@@ -101,7 +101,7 @@ public sealed class RestoreService
             else
             {
                 result.Skipped++;
-                result.Warnings.Add($"Não foi possível restaurar a chave de registo {r.Key}.");
+                result.Warnings.Add(Loc.T("restore.registry", r.Key));
             }
         }
 
@@ -163,7 +163,7 @@ public sealed class SaveManager
             {
                 // Se não conseguimos proteger os saves atuais, não os sobrescrevemos.
                 var aborted = new RestoreResult { SafetyBackup = safety, Aborted = true };
-                aborted.Warnings.Add("Falhou o backup de segurança dos saves atuais; restauro cancelado: " + safety.Error);
+                aborted.Warnings.Add(Loc.T("restore.safetyfailed", safety.Error ?? ""));
                 return aborted;
             }
         }

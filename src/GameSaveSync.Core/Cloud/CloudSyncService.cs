@@ -78,7 +78,7 @@ public sealed class CloudSyncService
             if (latest is null)
             {
                 if (localHash is null)
-                    return new SyncOutcome(game.Name, SyncAction.NothingToSync, "Sem saves aqui nem na cloud.");
+                    return new SyncOutcome(game.Name, SyncAction.NothingToSync, Loc.T("sync.none"));
                 return await UploadLocalAsync(game, ctx, tracked, uploaded, downloaded, ct).ConfigureAwait(false);
             }
 
@@ -86,7 +86,10 @@ public sealed class CloudSyncService
             if (localHash == latest.Metadata.ContentHash)
             {
                 MarkSynced(game.Name, latest.Metadata, signature);
-                return new SyncOutcome(game.Name, SyncAction.InSync, "Já está sincronizado.", uploaded, downloaded);
+                // Se a troca de snapshots acabou de enviar versões (ex.: um backup manual feito antes), diz-se.
+                return uploaded > 0
+                    ? new SyncOutcome(game.Name, SyncAction.Uploaded, Loc.T("sync.uploaded"), uploaded, downloaded)
+                    : new SyncOutcome(game.Name, SyncAction.InSync, Loc.T("sync.insync"), uploaded, downloaded);
             }
 
             // 3. Aqui não há saves: traz os da cloud.
@@ -111,8 +114,7 @@ public sealed class CloudSyncService
             // Ambos mudaram (ou primeira sincronização com saves diferentes dos dois lados).
             var m = latest.Metadata;
             return new SyncOutcome(game.Name, SyncAction.Conflict,
-                $"Conflito: os saves aqui e na cloud (última versão de {m.MachineName}, {m.CreatedUtc.ToLocalTime():yyyy-MM-dd HH:mm}) " +
-                "são diferentes. Usa --keep-local ou --keep-cloud.", uploaded, downloaded);
+                Loc.T("sync.conflict", m.MachineName, m.CreatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm")), uploaded, downloaded);
         }
         catch (Exception ex) when (ex is CloudException or HttpRequestException or IOException or TaskCanceledException)
         {
@@ -126,14 +128,14 @@ public sealed class CloudSyncService
     {
         var backup = _manager.Backup(game, ctx, tracked, reason: "sync");
         if (backup.Status is BackupStatus.Failed)
-            return new SyncOutcome(game.Name, SyncAction.Failed, "Falhou o backup local: " + backup.Error);
+            return new SyncOutcome(game.Name, SyncAction.Failed, Loc.T("sync.backupfailed", backup.Error ?? ""));
         if (backup.Status is BackupStatus.NothingToBackup || backup.Snapshot is null)
-            return new SyncOutcome(game.Name, SyncAction.NothingToSync, "Sem saves para enviar.");
+            return new SyncOutcome(game.Name, SyncAction.NothingToSync, Loc.T("sync.nothing.upload"));
 
         var (up, down) = await ExchangeAsync(game.Name, ct).ConfigureAwait(false);
         MarkSynced(game.Name, backup.Snapshot, CurrentSignature(game, ctx, tracked));
         return new SyncOutcome(game.Name, SyncAction.Uploaded,
-            $"Enviado para a cloud ({backup.Snapshot.Files.Count + backup.Snapshot.Registry.Count} itens).",
+            Loc.T("sync.uploaded.items", backup.Snapshot.Files.Count + backup.Snapshot.Registry.Count),
             uploaded + up, downloaded + down);
     }
 
@@ -146,13 +148,12 @@ public sealed class CloudSyncService
 
         if (result.FilesRestored == 0 && result.RegistryKeysRestored == 0 && result.Skipped > 0)
             return new SyncOutcome(game.Name, SyncAction.PendingInstall,
-                "Há saves na cloud, mas não os consegui colocar aqui (o jogo está instalado e marcado?). " +
-                string.Join(" ", result.Warnings.Take(1)), uploaded, downloaded);
+                Loc.T("sync.pending", string.Join(" ", result.Warnings.Take(1))).TrimEnd(), uploaded, downloaded);
 
         MarkSynced(game.Name, snapshot.Metadata, CurrentSignature(game, ctx, tracked));
-        var extra = result.Skipped > 0 ? $" ({result.Skipped} ignorado(s))" : "";
+        var extra = result.Skipped > 0 ? Loc.T("sync.restored.skipped", result.Skipped) : "";
         return new SyncOutcome(game.Name, SyncAction.Restored,
-            $"Restaurado da cloud (versão de {snapshot.Metadata.MachineName}, {snapshot.Metadata.CreatedUtc.ToLocalTime():yyyy-MM-dd HH:mm}){extra}.",
+            Loc.T("sync.restored", snapshot.Metadata.MachineName, snapshot.Metadata.CreatedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), extra),
             uploaded, downloaded);
     }
 

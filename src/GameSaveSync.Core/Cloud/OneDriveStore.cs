@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
+using GameSaveSync.Core.Util;
 
 namespace GameSaveSync.Core.Cloud;
 
@@ -44,7 +45,7 @@ public sealed class OneDriveStore : ICloudStore
     public async Task UploadAsync(string folder, string name, byte[] content, CancellationToken ct = default)
     {
         if (content.Length > MaxSimpleUploadBytes)
-            throw new CloudException($"'{name}' é demasiado grande para envio simples ({content.Length / 1024 / 1024} MB).");
+            throw new CloudException(Loc.T("onedrive.toolarge", name, content.Length / 1024 / 1024));
 
         var url = $"{GraphRoot}:/{Escape(folder)}/{Uri.EscapeDataString(name)}:/content";
         using var resp = await SendAsync(() =>
@@ -54,14 +55,14 @@ public sealed class OneDriveStore : ICloudStore
             return req;
         }, ct).ConfigureAwait(false);
 
-        await EnsureSuccessAsync(resp, $"enviar {name}").ConfigureAwait(false);
+        await EnsureSuccessAsync(resp, Loc.T("onedrive.act.upload", name)).ConfigureAwait(false);
     }
 
     public async Task<byte[]> DownloadAsync(string folder, string name, CancellationToken ct = default)
     {
         var url = $"{GraphRoot}:/{Escape(folder)}/{Uri.EscapeDataString(name)}:/content";
         using var resp = await SendAsync(() => new HttpRequestMessage(HttpMethod.Get, url), ct).ConfigureAwait(false);
-        await EnsureSuccessAsync(resp, $"descarregar {name}").ConfigureAwait(false);
+        await EnsureSuccessAsync(resp, Loc.T("onedrive.act.download", name)).ConfigureAwait(false);
         return await resp.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
     }
 
@@ -70,7 +71,7 @@ public sealed class OneDriveStore : ICloudStore
         var url = $"{GraphRoot}:/{Escape(folder)}/{Uri.EscapeDataString(name)}";
         using var resp = await SendAsync(() => new HttpRequestMessage(HttpMethod.Delete, url), ct).ConfigureAwait(false);
         if (resp.StatusCode == HttpStatusCode.NotFound) return;
-        await EnsureSuccessAsync(resp, $"apagar {name}").ConfigureAwait(false);
+        await EnsureSuccessAsync(resp, Loc.T("onedrive.act.delete", name)).ConfigureAwait(false);
     }
 
     // ───────────── Internos ─────────────
@@ -89,7 +90,7 @@ public sealed class OneDriveStore : ICloudStore
 
             // Pasta ainda não existe (primeiro uso): é uma lista vazia, não um erro.
             if (resp.StatusCode == HttpStatusCode.NotFound) return result;
-            await EnsureSuccessAsync(resp, "listar ficheiros").ConfigureAwait(false);
+            await EnsureSuccessAsync(resp, Loc.T("onedrive.act.list")).ConfigureAwait(false);
 
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false));
             if (doc.RootElement.TryGetProperty("value", out var values))
@@ -155,7 +156,7 @@ public sealed class OneDriveStore : ICloudStore
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException) { }
 
-        throw new CloudException($"OneDrive: falhou ao {action} ({(int)resp.StatusCode}). {detail}".Trim());
+        throw new CloudException(Loc.T("onedrive.failed", action, (int)resp.StatusCode, detail).Trim());
     }
 
     /// <summary>Codifica cada segmento do caminho (nomes de jogos têm espaços, ':' e acentos).</summary>

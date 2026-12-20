@@ -1,3 +1,5 @@
+using GameSaveSync.Core.Util;
+
 namespace GameSaveSync.Core.Cloud;
 
 public sealed record RemoteFile(string Name, long Size);
@@ -9,7 +11,7 @@ public class CloudException : Exception
 
 public sealed class NotLoggedInException : CloudException
 {
-    public NotLoggedInException() : base("Sem sessão iniciada. Corre: gss cloud login") { }
+    public NotLoggedInException() : base(Loc.T("cloud.notloggedin")) { }
 }
 
 /// <summary>

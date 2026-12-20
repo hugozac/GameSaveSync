@@ -145,32 +145,148 @@ public sealed class GogDetector : IGameDetector
     }
 }
 
-/// <summary>Jogos da Epic Games Store (manifestos .item do launcher).</summary>
+/// <summary>
+/// Jogos da Epic Games Store. Procura em duas fontes do launcher:
+///  • os manifestos .item (um por jogo instalado), com o nome e a pasta;
+///  • o LauncherInstalled.dat (lista de instalações), para apanhar o que faltar nos manifestos.
+/// </summary>
 public sealed class EpicDetector : IGameDetector
 {
+    private readonly IReadOnlyList<string>? _manifestDirs;
+    private readonly string? _launcherInstalledFile;
+
+    public EpicDetector() { }
+
+    /// <summary>Para testes: indica onde estão os ficheiros.</summary>
+    internal EpicDetector(IEnumerable<string> manifestDirs, string? launcherInstalledFile)
+    {
+        _manifestDirs = manifestDirs.ToList();
+        _launcherInstalledFile = launcherInstalledFile;
+    }
+
     public string Name => "Epic";
 
     public IEnumerable<InstalledGame> Detect()
     {
-        var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-        var dir = Path.Combine(programData, "Epic", "EpicGamesLauncher", "Data", "Manifests");
-        if (!Directory.Exists(dir)) yield break;
+        var found = new List<InstalledGame>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var file in Directory.EnumerateFiles(dir, "*.item"))
+        foreach (var dir in _manifestDirs ?? DefaultManifestDirs())
         {
-            InstalledGame? game = null;
-            try
-            {
-                using var doc = JsonDocument.Parse(File.ReadAllText(file));
-                var root = doc.RootElement;
-                var name = root.TryGetProperty("DisplayName", out var n) ? n.GetString() : null;
-                var loc = root.TryGetProperty("InstallLocation", out var l) ? l.GetString() : null;
-                if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(loc) && Directory.Exists(loc))
-                    game = new InstalledGame(name!, loc, "Epic");
-            }
-            catch (Exception ex) when (ex is IOException or JsonException) { }
+            if (!Directory.Exists(dir)) continue;
 
-            if (game is not null) yield return game;
+            IEnumerable<string> files;
+            try { files = Directory.EnumerateFiles(dir, "*.item").ToList(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
+
+            foreach (var file in files)
+            {
+                var game = ReadManifest(file);
+                if (game?.InstallDir is { } d && seen.Add(Key(d))) found.Add(game);
+            }
+        }
+
+        // Alternativa: a lista de instalações do launcher (só tem a pasta, por isso o nome é o da pasta).
+        var installed = _launcherInstalledFile ?? DefaultLauncherInstalledFile();
+        foreach (var loc in ReadLauncherInstalled(installed))
+            if (seen.Add(Key(loc)))
+                found.Add(new InstalledGame(Path.GetFileName(loc), loc, "Epic"));
+
+        return found;
+    }
+
+    private static IEnumerable<string> DefaultManifestDirs()
+    {
+        var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        yield return Path.Combine(programData, "Epic", "EpicGamesLauncher", "Data", "Manifests");
+
+        // Se o Windows estiver instalado de forma pouco habitual, o launcher diz onde guarda os dados.
+        if (OperatingSystem.IsWindows() && AppDataPathFromRegistry() is { } data)
+            yield return Path.Combine(data, "Manifests");
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static string? AppDataPathFromRegistryWindows()
+    {
+        foreach (var sub in new[] { @"SOFTWARE\WOW6432Node\Epic Games\EpicGamesLauncher", @"SOFTWARE\Epic Games\EpicGamesLauncher" })
+        {
+            using var k = Registry.LocalMachine.OpenSubKey(sub);
+            if (k?.GetValue("AppDataPath") is string p && p.Length > 0) return p;
+        }
+        return null;
+    }
+
+    private static string? AppDataPathFromRegistry()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        try { return AppDataPathFromRegistryWindows(); }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException) { return null; }
+    }
+
+    private static string DefaultLauncherInstalledFile() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "Epic", "UnrealEngineLauncher", "LauncherInstalled.dat");
+
+    private static InstalledGame? ReadManifest(string file)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(file));
+            var root = doc.RootElement;
+
+            string? Text(string name) => root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+            // Extras (DLC) partilham a pasta do jogo principal: o jogo é o que tem AppName = MainGameAppName.
+            var appName = Text("AppName");
+            var main = Text("MainGameAppName");
+            if (appName is not null && main is not null && !appName.Equals(main, StringComparison.OrdinalIgnoreCase)) return null;
+
+            if (root.TryGetProperty("bIsIncompleteInstall", out var incomplete) && incomplete.ValueKind == JsonValueKind.True) return null;
+
+            var name = Text("DisplayName");
+            var loc = Text("InstallLocation");
+            if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(loc)) return null;
+
+            var dir = Normalize(loc!);
+            return dir is not null && Directory.Exists(dir) ? new InstalledGame(name!, dir, "Epic") : null;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return null;
         }
     }
+
+    private static IEnumerable<string> ReadLauncherInstalled(string file)
+    {
+        var result = new List<string>();
+        if (!File.Exists(file)) return result;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(file));
+            if (!doc.RootElement.TryGetProperty("InstallationList", out var list) || list.ValueKind != JsonValueKind.Array)
+                return result;
+
+            foreach (var item in list.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object ||
+                    !item.TryGetProperty("InstallLocation", out var l) || l.ValueKind != JsonValueKind.String) continue;
+
+                var dir = Normalize(l.GetString() ?? "");
+                if (dir is not null && Directory.Exists(dir)) result.Add(dir);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { }
+
+        return result;
+    }
+
+    /// <summary>A Epic guarda caminhos com "/" ou "\\": normaliza para o formato do sistema, sem separador final.</summary>
+    private static string? Normalize(string path)
+    {
+        try { return Path.GetFullPath(path).TrimEnd('\\', '/'); }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return null; }
+    }
+
+    private static string Key(string path) => Normalize(path) ?? path;
 }
